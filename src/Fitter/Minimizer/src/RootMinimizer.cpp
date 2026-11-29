@@ -450,7 +450,7 @@ void RootMinimizer::minimize(){
   LogInfo << bestFitSummary.str() << std::endl;
   if( not std::isfinite(postfitCache.minValue) or not bestFitLikelihood.isValid()
       or std::abs(likelihoodDifference) > comparisonTolerance ){
-    LogAlert << "Re-evaluated best-fit likelihood does not match Minuit FVAL. "
+    LogWarning << "Re-evaluated best-fit likelihood does not match Minuit FVAL. "
              << "Check propagation and backend synchronization; see best-fit likelihood summary above."
              << std::endl;
   }

@@ -82,7 +82,7 @@ namespace CliConfigOverride {
 
     if( isTriggered("kickMc") ){
       const auto gain = parser_.getNbValueSet("kickMc") == 0 ? 0.1 : parser_.getOptionVal<double>("kickMc");
-      LogAlert << "Fit starting point randomized by " << gain << " sigma around prior values." << std::endl;
+      LogWarning << "Fit starting point randomized by " << gain << " sigma around prior values." << std::endl;
       auto& fitterConfig = config_["fitterEngineConfig"];
       fitterConfig["throwMcBeforeFit"] = true;
       fitterConfig["throwMcBeforeFitGain"] = gain;
