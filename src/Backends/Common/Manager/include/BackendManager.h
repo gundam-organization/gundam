@@ -56,6 +56,7 @@ namespace Backends {
     [[nodiscard]] const Backend* getBackend() const { return _activeBackendPtr_; }
 
     void setEnableAutoMaterialize(bool enableAutoMaterialize_){ _enableAutoMaterialize_ = enableAutoMaterialize_; }
+    void setPrepareGradientOnInitialization(bool prepareGradient_){ _prepareGradientOnInitialization_ = prepareGradient_; }
     void setMaterializeOutputList(const std::vector<OutputRequest>& materializeOutputList_){ _materializeOutputList_ = materializeOutputList_; }
     void setMaterializeOutputList(std::initializer_list<OutputRequest> materializeOutputList_);
     void materialize(OutputRequest outputRequest_);
@@ -79,6 +80,7 @@ namespace Backends {
     std::size_t _lastHostVariableReadCount_{0};
     bool _isEnabled_{false};
     bool _enableAutoMaterialize_{true};
+    bool _prepareGradientOnInitialization_{false};
     std::string _type_{"CPU"};
     struct BackendEntry {
       std::string name;

@@ -48,7 +48,7 @@ public:
   void setEnableSimplexBeforeMinimize(bool enableSimplexBeforeMinimize_){ _preFitWithSimplex_ = enableSimplexBeforeMinimize_; }
 
   // const getters
-  [[nodiscard]] bool isUsingAnalyticGradient() const { return _useAnalyticGradient_; }
+  [[nodiscard]] bool isUsingAnalyticGradient() const override { return _useAnalyticGradient_; }
   [[nodiscard]] unsigned int getNbFunctionCalls() const { return _rootMinimizer_ ? _rootMinimizer_->NCalls() : 0; }
   [[nodiscard]] double getEdm() const { return _rootMinimizer_ ? _rootMinimizer_->Edm() : std::nan("unset"); }
   [[nodiscard]] std::size_t getNbGradientCalls() const { return _nbGradientCalls_; }

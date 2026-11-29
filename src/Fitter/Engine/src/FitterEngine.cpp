@@ -162,6 +162,7 @@ void FitterEngine::initializeImpl(){
   getLikelihoodInterface().initialize();
 #ifdef GUNDAM_USING_BACKENDS
   _backendsManager_.setLikelihoodInterfacePtr(&getLikelihoodInterface());
+  _backendsManager_.setPrepareGradientOnInitialization(_minimizer_->isUsingAnalyticGradient());
   _backendsManager_.initialize();
 #endif
 

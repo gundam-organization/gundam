@@ -163,7 +163,7 @@ void RootMinimizer::initializeImpl(){
           ++_nbGradientCalls_;
           evalFitGradientAt(parameters_, gradient_);
         });
-    LogInfo << "Minuit2 will use the supplied CPU likelihood gradient." << std::endl;
+    LogInfo << "Minuit2 will use the supplied likelihood gradient." << std::endl;
   }
   setMinimizerFunction();
   _rootMinimizer_->SetStrategy(_strategy_);

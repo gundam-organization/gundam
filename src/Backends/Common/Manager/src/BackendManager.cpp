@@ -264,7 +264,7 @@ void Backends::BackendManager::initializeImpl() {
       _ignoredBinsAtPrior_.push_back(std::move(ignored));
     }
   }
-  if( _isEnabled_ ){ activate(_type_); }
+  if( _isEnabled_ ){ activateImpl(_type_, nullptr, _prepareGradientOnInitialization_); }
 }
 
 void Backends::BackendManager::updateDataHistograms() {

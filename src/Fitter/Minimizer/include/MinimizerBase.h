@@ -110,6 +110,7 @@ public:
 
   // default calcErrors() is not defined
   [[nodiscard]] virtual bool isErrorCalcEnabled() const { return false; }
+  [[nodiscard]] virtual bool isUsingAnalyticGradient() const { return false; }
 
   // c-tor
   MinimizerBase(){} // for the python interface
