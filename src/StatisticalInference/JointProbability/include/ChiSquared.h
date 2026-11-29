@@ -23,7 +23,7 @@ namespace JointProbability{
     double dataVal = data_;
     if( predVal == 0 ){
       // should not be the case right?
-      LogAlert << "Zero MC events in bin " << bin_ << ". predVal = " << predVal << ", dataVal = " << dataVal
+      LogWarning << "Zero MC events in bin " << bin_ << ". predVal = " << predVal << ", dataVal = " << dataVal
                << ". Setting llh = +inf for this bin." << std::endl;
       return std::numeric_limits<double>::infinity();
     }

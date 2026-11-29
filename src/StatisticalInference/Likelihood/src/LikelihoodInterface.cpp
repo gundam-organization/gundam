@@ -775,7 +775,7 @@ DataDispenser* LikelihoodInterface::getDataDispenser( DatasetDefinition& dataset
     }
 
     if( not GenericToolbox::isIn( selectedToyEntry, dataset_.getDataDispenserDict()) ){
-      LogWarning << "Could not find toy entry \"" << selectedToyEntry << "\" in dataset: " << dataset_.getName() << std::endl;
+      LogNotice << "Could not find toy entry \"" << selectedToyEntry << "\" in dataset: " << dataset_.getName() << std::endl;
       return nullptr;
     }
 
@@ -791,7 +791,7 @@ DataDispenser* LikelihoodInterface::getDataDispenser( DatasetDefinition& dataset
     }
 
     if( not GenericToolbox::isIn( selectedDataEntry, dataset_.getDataDispenserDict()) ){
-      LogWarning << "Could not find toy entry \"" << selectedDataEntry << "\" in dataset: " << dataset_.getName() << std::endl;
+      LogNotice << "Could not find toy entry \"" << selectedDataEntry << "\" in dataset: " << dataset_.getName() << std::endl;
       return nullptr;
     }
 

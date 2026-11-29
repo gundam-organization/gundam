@@ -278,7 +278,7 @@ void SimpleMcmc::fillPoint( bool fillModel) {
   for (const ParameterSet& parSet: getModelPropagator().getParametersManager().getParameterSetsList()) {
     for (const Parameter& iPar : parSet.getParameterList()) {
       if (count >= _point_.size()) {
-        LogWarning << "Point out of range " << _point_.size() << " " << count << std::endl;
+        LogNotice << "Point out of range " << _point_.size() << " " << count << std::endl;
         continue;
       }
       _point_[count++] = iPar.getParameterValue();
@@ -456,7 +456,7 @@ bool SimpleMcmc::adaptiveDefaultProposalCovariance( AdaptiveStepMCMC& mcmc,
       // large, then the user should (but probably won't) rethink the
       // parameter definitions!
       if (std::abs(correlation) > 0.98) {
-        LogWarning << "Very large prior correlation (" << correlation
+        LogNotice << "Very large prior correlation (" << correlation
                    << ") between"
                    << " " << set1->getName() << "/" << par1->getName()
                    << " & " << set2->getName() << "/" << par2->getName()
@@ -662,7 +662,7 @@ bool SimpleMcmc::adaptiveRunCycle(AdaptiveStepMCMC& mcmc,
     mcmc.GetProposeStep().SetAcceptanceRigidity(-1);
   }
   else {
-    LogWarning << "Step length will be updated" << std::endl;
+    LogNotice << "Step length will be updated" << std::endl;
     mcmc.GetProposeStep().SetAcceptanceRigidity(2.0);
   }
 

@@ -165,7 +165,7 @@ void PlotGenerator::generateSampleHistograms(TDirectory *saveDir_, int cacheSlot
   LogInfo << "Generating sample histograms..." << std::endl;
 
   if( _histDefList_.empty() ){
-    LogWarning << "No histogram has been defined." << std::endl;
+    LogNotice << "No histogram has been defined." << std::endl;
     return;
   }
   if( cacheSlot_ >= _histHolderCacheList_.size() ){
@@ -765,7 +765,7 @@ void PlotGenerator::defineHistogramHolders() {
       histDefBase.rescaleBinFactor  = histDef.rescaleBinFactor;
 
       if( GenericToolbox::splitString(histDefBase.varToPlot, ":").size() >= 2 ){
-        LogAlert << "Skipping 2D plot def: " << histDefBase.varToPlot << std::endl;
+        LogWarning << "Skipping 2D plot def: " << histDefBase.varToPlot << std::endl;
         continue;
       }
 
@@ -819,7 +819,7 @@ void PlotGenerator::defineHistogramHolders() {
 
                   const Bin::Edges* edges{binContext.bin.getVarEdgesPtr(variableNameForBinning)};
                   if( edges == nullptr ){
-                    LogAlert << "Can't use sample binning for var " << variableNameForBinning << " and sample " << sample.getName() << std::endl;
+                    LogWarning << "Can't use sample binning for var " << variableNameForBinning << " and sample " << sample.getName() << std::endl;
                     varNotAvailable = true;
                     break;
                   }

@@ -663,7 +663,7 @@ void DataDispenser::configureImpl(){
         _parameters_.variableDict.count(varName) != 0 or _parameters_.variableDictTransform.count(varName) != 0,
         "Deprecated variablesTransform output \"" << varName << "\" collides with an existing variableDict entry."
     );
-    LogWarning << "Deprecated config field \"variablesTransform\" defines \"" << varName
+    LogNotice << "Deprecated config field \"variablesTransform\" defines \"" << varName
                << "\". Please use variableDict/evalFromLib instead." << std::endl;
     _parameters_.variableDictTransform[varName] = transform;
   }
@@ -805,7 +805,7 @@ void DataDispenser::load(Propagator& propagator_){
       ch.setParentPath(_cache_.propagatorPtr->getConfig().getParentPath());
       _cache_.propagatorPtr->setConfig(ch);
 
-      LogWarning << "Re-configuring the propagator with overriden parameters..." << std::endl;
+      LogNotice << "Re-configuring the propagator with overriden parameters..." << std::endl;
       _cache_.propagatorPtr->configure();
       _cache_.propagatorPtr->initialize();
     }
@@ -814,7 +814,7 @@ void DataDispenser::load(Propagator& propagator_){
   this->buildSampleToFillList();
 
   if( _cache_.samplesToFillList.empty() ){
-    LogAlert << "No samples were selected for dataset: " << getTitle() << std::endl;
+    LogWarning << "No samples were selected for dataset: " << getTitle() << std::endl;
     return;
   }
 
@@ -857,7 +857,7 @@ void DataDispenser::load(Propagator& propagator_){
              << std::endl;
     LogExit("Incorrect event selection or likelihood binning");
 #else
-    LogWarning << "Mismatch between event selection and likelihood definitions"
+    LogNotice << "Mismatch between event selection and likelihood definitions"
              << std::endl
              << "Events selected, but not included in likelihood: "
              << this->_unbinnedEvents_.getValue()
@@ -1311,7 +1311,7 @@ void DataDispenser::readAndFill(){
 
 }
 void DataDispenser::loadFromHistContent(){
-  LogWarning << "Creating dummy PhysicsEvent entries for loading hist content" << std::endl;
+  LogNotice << "Creating dummy PhysicsEvent entries for loading hist content" << std::endl;
 
   // non-trivial as we need to propagate systematics. Need to merge with the original data loader, but not straight forward?
   LogExitIf( _parameters_.useReweightEngine, "Hist loader not implemented for MC containers" );
@@ -1387,7 +1387,7 @@ void DataDispenser::loadFromHistContent(){
         nBins *= hist->GetAxis(iDim)->GetNbins();
       }
 
-      LogAlertIf( nBins != sample->getHistogram().getNbBins() )
+      LogWarningIf( nBins != sample->getHistogram().getNbBins() )
           << "Mismatching bin number for " << sample->getName() << ":" << std::endl
           << GET_VAR_NAME_VALUE(nBins) << std::endl
           << GET_VAR_NAME_VALUE(sample->getHistogram().getNbBins()) << std::endl;
@@ -1412,7 +1412,7 @@ void DataDispenser::loadFromHistContent(){
     else if(histObj->InheritsFrom("TH1D")){
       auto* hist = (TH1D*) histObj;
       int nBins = hist->GetNbinsX();
-      LogAlertIf( nBins != sample->getHistogram().getNbBins() )
+      LogWarningIf( nBins != sample->getHistogram().getNbBins() )
           << "Mismatching bin number for " << sample->getName() << ":" << std::endl
           << GET_VAR_NAME_VALUE(nBins) << std::endl
           << GET_VAR_NAME_VALUE(sample->getHistogram().getNbBins()) << std::endl;
@@ -2323,7 +2323,7 @@ void DataDispenser::loadEvent(int iThread_){
     LogInfoIf(hasEventDials) << LOGGER_STR_COLOR_MAGENTA_BG << "      " << LOGGER_STR_COLOR_RESET << " -> Dials stored in RAM" << std::endl;
 
     if( _owner_->isDevSingleThreadEventLoaderAndIndexer() ){
-      LogAlert << "Loading data in single thread (devSingleThreadEventLoaderAndIndexer option set to true)" << std::endl;
+      LogWarning << "Loading data in single thread (devSingleThreadEventLoaderAndIndexer option set to true)" << std::endl;
     }
   }
 
@@ -2471,18 +2471,18 @@ void DataDispenser::loadEvent(int iThread_){
             // grab relevant variables
             auto varNames = LoaderUtils::getRelevantVarNames(eventSample.getHistogram().getBinContextList());
 
-            LogAlert <<  "Selected event not in a likelihood histogram bin: " << std::endl;
+            LogWarning <<  "Selected event not in a likelihood histogram bin: " << std::endl;
             LogScopeIndent;
-            LogAlert << eventIndexingBuffer.getSummary(false) << std::endl;
-            LogAlert << "Variables used in binning{ ";
+            LogWarning << eventIndexingBuffer.getSummary(false) << std::endl;
+            LogWarning << "Variables used in binning{ ";
             for( auto& varName : varNames ) {
-              LogAlert << varName << ": " << eventIndexingBuffer.getVariables().fetchVariable(varName).getVarAsDouble() << ", ";
+              LogWarning << varName << ": " << eventIndexingBuffer.getVariables().fetchVariable(varName).getVarAsDouble() << ", ";
             }
-            LogAlert << "}" << std::endl;
+            LogWarning << "}" << std::endl;
 
 
             if ( this->_unbinnedEvents_.getValue() == unbinnedEventThrottle ) {
-              LogAlert <<  "Further unbinned event warnings will be skipped."
+              LogWarning <<  "Further unbinned event warnings will be skipped."
                        << std::endl;
             }
           }
@@ -2668,9 +2668,9 @@ void DataDispenser::loadEvent(int iThread_){
       // check if the limit has been reached
       std::unique_lock<std::mutex> lock(_mutex_);
       if( _cache_.propagatorPtr->getEventDialCache().getFillIndex() >= _parameters_.debugNbMaxEventsToLoad ){
-        LogAlertIf(iThread_ == 0) << std::endl << std::endl; // flush pBar
-        LogAlertIf(iThread_ == 0) << "debugNbMaxEventsToLoad: Event number cap reached (";
-        LogAlertIf(iThread_ == 0) << _parameters_.debugNbMaxEventsToLoad << ")" << std::endl;
+        LogWarningIf(iThread_ == 0) << std::endl << std::endl; // flush pBar
+        LogWarningIf(iThread_ == 0) << "debugNbMaxEventsToLoad: Event number cap reached (";
+        LogWarningIf(iThread_ == 0) << _parameters_.debugNbMaxEventsToLoad << ")" << std::endl;
         threadSharedData.isDoneReading.setValue( true );
         // Drain the reader's next entry through the normal handshake. Returning
         // here can leave it waiting forever on isEntryBufferReady.

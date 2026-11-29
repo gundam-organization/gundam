@@ -44,7 +44,7 @@ namespace JointProbability{
 
 
       if(predVal <= 0){
-        LogAlert << "Zero MC events in bin " << bin_ << ". predVal = " << predVal << ", dataVal = " << dataVal
+        LogWarning << "Zero MC events in bin " << bin_ << ". predVal = " << predVal << ", dataVal = " << dataVal
                  << ". Setting llh = +inf for this bin." << std::endl;
         llhValue = std::numeric_limits<double>::infinity();
       }

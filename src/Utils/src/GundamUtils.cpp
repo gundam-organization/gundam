@@ -106,7 +106,7 @@ namespace GundamUtils {
   }
   bool isNewerOrEqualVersion( const std::string& minVersion_ ){
     if( GundamUtils::getVersionStr() == "X.X.X" ){
-      LogAlert << "Can't check version requirement. Assuming OK." << std::endl;
+      LogWarning << "Can't check version requirement. Assuming OK." << std::endl;
       return true;
     }
     auto minVersionSplit = GenericToolbox::splitString(minVersion_, ".");
