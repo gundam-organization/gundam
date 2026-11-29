@@ -170,12 +170,12 @@ void Propagator::throwStatErrors(){
     }
   }
   else{
-    LogWarning << "enableEventMcThrow is disabled. Not throwing individual MC events" << std::endl;
+    LogNotice << "enableEventMcThrow is disabled. Not throwing individual MC events" << std::endl;
   }
 
   LogInfo << "Throwing statistical error on histograms..." << std::endl;
   if( _gaussStatThrowInToys_ ) {
-    LogWarning << "Using Gaussian statistical throws. (caveat: distribution truncated when the bins are close to zero)" << std::endl;
+    LogNotice << "Using Gaussian statistical throws. (caveat: distribution truncated when the bins are close to zero)" << std::endl;
   }
   for( auto& sample : getSampleSet().getSampleList() ){
     // Asimov bin content -> toy data
@@ -431,7 +431,7 @@ void Propagator::initializeCacheManager(){
   // reweighting cache.  This must also be before the first use of
   // reweightMcEvents that is done using the GPU.
   if( not Cache::Manager::Build(_sampleSet_, _eventDialCache_) ){
-    LogWarning << "Cache manager setup skipped. Propagation will use the CPU reweighting path." << std::endl;
+    LogNotice << "Cache manager setup skipped. Propagation will use the CPU reweighting path." << std::endl;
     return;
   }
 

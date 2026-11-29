@@ -165,7 +165,7 @@ void PlotGenerator::generateSampleHistograms(TDirectory *saveDir_, int cacheSlot
   LogInfo << "Generating sample histograms..." << std::endl;
 
   if( _histDefList_.empty() ){
-    LogWarning << "No histogram has been defined." << std::endl;
+    LogNotice << "No histogram has been defined." << std::endl;
     return;
   }
   if( cacheSlot_ >= _histHolderCacheList_.size() ){

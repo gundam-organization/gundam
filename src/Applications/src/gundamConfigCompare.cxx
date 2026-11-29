@@ -240,7 +240,7 @@ void compareConfigStage(const JsonType& config1_, const JsonType& config2_){
         }
         else{
           if( entry1_ != entry2_ ){
-            LogWarning << path << ": " << entry1_ << " <-> " << entry2_ << std::endl;
+            LogNotice << path << ": " << entry1_ << " <-> " << entry2_ << std::endl;
 
             std::stringstream ss1; ss1 << entry1_;
             std::stringstream ss2; ss2 << entry2_;

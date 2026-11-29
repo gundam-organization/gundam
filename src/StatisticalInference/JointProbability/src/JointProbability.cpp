@@ -39,7 +39,7 @@ namespace JointProbability{
         if( binContent.sumWeights != 0. ){ continue; }
 
         binFlags.isZeroPredictionAtPrior = true;
-        LogWarning << "Ignoring bin with zero prediction at prior: "
+        LogNotice << "Ignoring bin with zero prediction at prior: "
                    << samplePair.model->getName()
                    << "/" << modelHist.getBinContextList()[iBin].bin.getSummary()
                    << std::endl;

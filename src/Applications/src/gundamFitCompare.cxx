@@ -95,7 +95,7 @@ int main( int argc, char** argv ){
     if( clp.isOptionTriggered("use-prefit-2") ){ appendixDict.emplace_back("use-prefit-2", "PreFit"); }
 
     outPath = "gundamFitCompare_" + GundamUtils::generateFileName(clp, appendixDict) + ".root";
-    LogWarning << "Output file: " << outPath << std::endl;
+    LogNotice << "Output file: " << outPath << std::endl;
   }
   outFile = TFile::Open(outPath.c_str(), "RECREATE");
 

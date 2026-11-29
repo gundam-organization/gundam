@@ -114,7 +114,7 @@ void RootMinimizer::initializeImpl(){
 
   LogInfo << "Initializing RootMinimizer..." << std::endl;
   if( not std::isnan(_tolerancePerDegreeOfFreedom_) ) {
-    LogWarning << "Using tolerance per degree of freedom: " << _tolerancePerDegreeOfFreedom_ << std::endl;
+    LogNotice << "Using tolerance per degree of freedom: " << _tolerancePerDegreeOfFreedom_ << std::endl;
     _tolerance_ = _tolerancePerDegreeOfFreedom_ * fetchNbDegreeOfFreedom();
   }
 
@@ -131,7 +131,7 @@ void RootMinimizer::initializeImpl(){
 
   if( _minimizerAlgo_.empty() ){
     _minimizerAlgo_ = _rootMinimizer_->Options().MinimizerAlgorithm();
-    LogWarning << "Using default minimizer algo: " << _minimizerAlgo_ << std::endl;
+    LogNotice << "Using default minimizer algo: " << _minimizerAlgo_ << std::endl;
   }
 
   _functor_ = ROOT::Math::Functor(this, &RootMinimizer::evalFit, getMinimizerFitParameterPtr().size());
@@ -550,7 +550,7 @@ void RootMinimizer::calcErrors(){
   else if( _errorAlgo_ == "Hesse" ){
 
     if( _restoreStepSizeBeforeHesse_ ){
-      LogWarning << "Restoring step size before HESSE..." << std::endl;
+      LogNotice << "Restoring step size before HESSE..." << std::endl;
       for( int iFitPar = 0 ; iFitPar < int(getMinimizerFitParameterPtr().size()) ; iFitPar++ ){
         auto& par = *getMinimizerFitParameterPtr()[iFitPar];
         if(not useNormalizedFitSpace()){ _rootMinimizer_->SetVariableStepSize(iFitPar, par.getStepSize() * _stepSizeScaling_); }
@@ -734,7 +734,7 @@ void RootMinimizer::scanParameters( TDirectory* saveDir_ ){
   LogInfo << "Performing scans of fit parameters..." << std::endl;
   for( int iPar = 0 ; iPar < getMinimizer()->NDim() ; iPar++ ){
     if( getMinimizer()->IsFixedVariable(iPar) ){
-      LogWarning << getMinimizer()->VariableName(iPar)
+      LogNotice << getMinimizer()->VariableName(iPar)
                  << " is fixed. Skipping..." << std::endl;
       continue;
     }
@@ -743,7 +743,7 @@ void RootMinimizer::scanParameters( TDirectory* saveDir_ ){
   for( auto& parSet : this->getModelPropagator().getParametersManager().getParameterSetsList() ){
     if( not parSet.isEnabled() ) continue;
     if( parSet.isEnableEigenDecomp() ){
-      LogWarning << parSet.getName() << " is using eigen decomposition. Scanning original parameters..." << std::endl;
+      LogNotice << parSet.getName() << " is using eigen decomposition. Scanning original parameters..." << std::endl;
       for( auto& par : parSet.getParameterList() ){
         if( not par.isEnabled() ) continue;
         getOwner().getParameterScanner().scanParameter(par, saveDir_);
@@ -784,26 +784,26 @@ double RootMinimizer::evalFit(const double *parArray_){
 
         if( gradient.stepPointList.empty() ){
           // add the initial point
-          LogWarning << "Adding initial point of the gradient monitor: ";
+          LogNotice << "Adding initial point of the gradient monitor: ";
           gradient.addStep( this );
         }
         else{
           if( gradient.stepPointList.back().fitCallNb == _monitor_.nbEvalLikelihoodCalls - 1 ){
-            LogWarning << "Minimizer is adjusting the step size: ";
+            LogNotice << "Minimizer is adjusting the step size: ";
             gradient.fillLastStep( this );
           }
           else{
-            LogWarning << "Gradient step detected at iteration #" << _monitor_.nbEvalLikelihoodCalls;
-            if(nParUpdated != nbValidPars){ LogWarning << " (PARTIAL: " << nParUpdated << "/" << nbValidPars << ")"; }
-            LogWarning << ": ";
+            LogNotice << "Gradient step detected at iteration #" << _monitor_.nbEvalLikelihoodCalls;
+            if(nParUpdated != nbValidPars){ LogNotice << " (PARTIAL: " << nParUpdated << "/" << nbValidPars << ")"; }
+            LogNotice << ": ";
             gradient.addStep( this );
           }
         }
 
         if( gradient.stepPointList.size() >= 2 ){
-          LogWarning << gradient.getLastStepValue("Total") + gradient.getLastStepDeltaValue("Total") << " -> ";
+          LogNotice << gradient.getLastStepValue("Total") + gradient.getLastStepDeltaValue("Total") << " -> ";
         }
-        LogWarning << gradient.getLastStepValue("Total") << std::endl;
+        LogNotice << gradient.getLastStepValue("Total") << std::endl;
       }
     }
   }
@@ -995,7 +995,7 @@ void RootMinimizer::writePostFitData( TDirectory* saveDir_) {
                                 nFitPars, -0.5, nFitPars - 0.5);
         std::vector<TH1D> eigenBreakdownAccum(decompCovMatrix.GetEigenValues().GetNrows(), eigenBreakdownHist);
         TH1D* lastAccumHist{nullptr};
-        std::string progressTitle = LogWarning.getPrefixString() + "Accumulating eigen components...";
+        std::string progressTitle = LogNotice.getPrefixString() + "Accumulating eigen components...";
         for (int iEigen = decompCovMatrix.GetEigenValues().GetNrows() - 1; iEigen >= 0; iEigen--) {
           GenericToolbox::displayProgressBar(decompCovMatrix.GetEigenValues().GetNrows() - iEigen, decompCovMatrix.GetEigenValues().GetNrows(), progressTitle);
           // iEigen = 0 -> largest error contribution

@@ -56,7 +56,7 @@ void Parameter::configureImpl(){
     auto priorType = _config_.fetchValue<std::string>("priorType");
     LogThrowIf(priorType != "Flat" and priorType != "Gaussian",
                "Unknown deprecated priorType: " << priorType << " for " << getFullTitle());
-    LogWarning << getFullTitle() << ": priorType is deprecated. Use stdDev instead."
+    LogNotice << getFullTitle() << ": priorType is deprecated. Use stdDev instead."
                << (priorType == "Flat" ? " Converting priorType: Flat to stdDev: nan." : " Keeping the configured stdDev.")
                << std::endl;
     if( priorType == "Flat" ){ _stdDevValue_ = std::nan("free"); }
@@ -112,7 +112,7 @@ void Parameter::initializeImpl() {
 
 void Parameter::setMinMirror(double minMirror) {
   if (std::isfinite(_mirrorRange_.min) and std::abs(_mirrorRange_.min-minMirror) > 1E-6) {
-    LogWarning << "Minimum mirror bound changed for " << getFullTitle()
+    LogNotice << "Minimum mirror bound changed for " << getFullTitle()
                << " old: " << _mirrorRange_.min
                << " new: " << minMirror
                << std::endl;
@@ -121,7 +121,7 @@ void Parameter::setMinMirror(double minMirror) {
 }
 void Parameter::setMaxMirror(double maxMirror) {
   if (std::isfinite(_mirrorRange_.max) and std::abs(_mirrorRange_.max-maxMirror) > 1E-6) {
-    LogWarning << "Maximum mirror bound changed for " << getFullTitle()
+    LogNotice << "Maximum mirror bound changed for " << getFullTitle()
                << " old: " << _mirrorRange_.max
                << " new: " << maxMirror
                << std::endl;
@@ -138,7 +138,7 @@ bool Parameter::isCyclic() const {
 
 void Parameter::setMinCyclic(double minCyclic) {
   if (std::isfinite(_cyclicRange_.min) and std::abs(_cyclicRange_.min-minCyclic) > 1E-6) {
-    LogWarning << "Minimum cyclic bound changed for " << getFullTitle()
+    LogNotice << "Minimum cyclic bound changed for " << getFullTitle()
                << " old: " << _cyclicRange_.min
                << " new: " << minCyclic
                << std::endl;
@@ -147,7 +147,7 @@ void Parameter::setMinCyclic(double minCyclic) {
 }
 void Parameter::setMaxCyclic(double maxCyclic) {
   if (std::isfinite(_cyclicRange_.max) and std::abs(_cyclicRange_.max-maxCyclic) > 1E-6) {
-    LogWarning << "Maximum cyclic bound changed for " << getFullTitle()
+    LogNotice << "Maximum cyclic bound changed for " << getFullTitle()
                << " old: " << _cyclicRange_.max
                << " new: " << maxCyclic
                << std::endl;

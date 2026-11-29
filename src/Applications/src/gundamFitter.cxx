@@ -125,7 +125,7 @@ int runFitter(GundamApp& app, int argc, char** argv){
   // Is build compatible with GPU option?
   if( clParser.isOptionTriggered("usingGpu") ){
     LogExitIf(not hasGPU, "Option --gpu set, but no GPU is available");
-    LogWarning << "Using GPU parallelization." << std::endl;
+    LogNotice << "Using GPU parallelization." << std::endl;
     useCacheManager = true;
   }
 
@@ -147,7 +147,7 @@ int runFitter(GundamApp& app, int argc, char** argv){
     }
   }
 
-  LogWarningIf(hasGPU && not useCacheManager)
+  LogNoticeIf(hasGPU && not useCacheManager)
       << "A GPU is available, but not being used"
       << std::endl;
 
@@ -161,7 +161,7 @@ int runFitter(GundamApp& app, int argc, char** argv){
   // inject parameter config?
   std::string injectParameterPath{};
   if( clParser.isOptionTriggered("injectParameterConfig") ){
-    LogWarning << "Inject parameter config: " << clParser.getOptionVal<std::string>("injectParameterConfig") << std::endl;
+    LogNotice << "Inject parameter config: " << clParser.getOptionVal<std::string>("injectParameterConfig") << std::endl;
     injectParameterPath = clParser.getOptionVal<std::string>("injectParameterConfig");
   }
 
@@ -169,7 +169,7 @@ int runFitter(GundamApp& app, int argc, char** argv){
   std::string toyParInjector{};
   if( clParser.isOptionTriggered("injectToyParameters") ){
     toyParInjector = clParser.getOptionVal<std::string>("injectToyParameters");
-    LogWarning << "Inject toy parameter: " << toyParInjector << std::endl;
+    LogNotice << "Inject toy parameter: " << toyParInjector << std::endl;
   }
 
   // PRNG seed?
@@ -472,7 +472,7 @@ int runFitter(GundamApp& app, int argc, char** argv){
 int main(int argc, char** argv){
   GundamApp app{"main fitter"};
   if( std::signal(SIGINT, requestInterrupt) == SIG_ERR ){
-    LogWarning << "Could not install the SIGINT handler." << std::endl;
+    LogNotice << "Could not install the SIGINT handler." << std::endl;
   }
   try{
     const int status = runFitter(app, argc, argv);
@@ -480,7 +480,7 @@ int main(int argc, char** argv){
     return status;
   }
   catch( const GundamGlobals::Interrupted& ){
-    LogWarning << "Interrupt requested (SIGINT). Stopping the fitter." << std::endl;
+    LogNotice << "Interrupt requested (SIGINT). Stopping the fitter." << std::endl;
     return 128 + SIGINT;
   }
 }

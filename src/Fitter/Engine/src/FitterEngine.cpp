@@ -137,12 +137,12 @@ void FitterEngine::initializeImpl(){
 
   if( GundamGlobals::isLightOutputMode() ){
     // TODO: this check should be more universal
-    LogWarning << "Light mode enabled, wiping plot gen config..." << std::endl;
+    LogNotice << "Light mode enabled, wiping plot gen config..." << std::endl;
     getLikelihoodInterface().getPlotGenerator().configure(ConfigReader());
   }
 
   if( _disableParLimits_ ) {
-    LogWarning << "Disabling parameter limits..." << std::endl;
+    LogNotice << "Disabling parameter limits..." << std::endl;
     for( auto& parSet : getLikelihoodInterface().getModelPropagator().getParametersManager().getParameterSetsList() ){
       parSet.setGlobalParRange({std::nan("unset"), std::nan("unset")});
       parSet.setEigenParRange({std::nan("unset"), std::nan("unset")});
@@ -393,7 +393,7 @@ void FitterEngine::fit(){
     for( auto& parSet : getLikelihoodInterface().getModelPropagator().getParametersManager().getParameterSetsList() ){
       if(not parSet.isEnabled()) continue;
       if( not parSet.isEnabledThrowToyParameters() ){
-        LogWarning << "\"" << parSet.getName() << "\" has marked disabled throwMcBeforeFit: skipping." << std::endl;
+        LogNotice << "\"" << parSet.getName() << "\" has marked disabled throwMcBeforeFit: skipping." << std::endl;
         continue;
       }
       if( not parSet.getCustomParThrow().empty() ){

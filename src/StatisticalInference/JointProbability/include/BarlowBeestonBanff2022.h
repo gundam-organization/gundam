@@ -348,7 +348,7 @@ namespace JointProbability{
     return chisq;
   }
   void BarlowBeestonBanff2022::createNominalMc(const Sample& modelSample_) const {
-    LogWarning << "Creating nominal MC histogram for sample \"" << modelSample_.getName() << "\"" << std::endl;
+    LogNotice << "Creating nominal MC histogram for sample \"" << modelSample_.getName() << "\"" << std::endl;
     auto& nomHistErr = nomMcUncertList[&modelSample_];
     nomHistErr.reserve( modelSample_.getHistogram().getNbBins() );
     for( auto [binContent, binContext] : modelSample_.getHistogram().loop() ){

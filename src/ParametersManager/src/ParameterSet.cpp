@@ -215,7 +215,7 @@ void ParameterSet::processCovarianceMatrix(){
   }
 
   if (configWarnings > 0) {
-    LogWarning << "Undefined behavior: Using bounded parameters with eigendecomposition"
+    LogNotice << "Undefined behavior: Using bounded parameters with eigendecomposition"
              << std::endl;
     if ( not _allowEigenDecompWithBounds_ ) {
       LogError << "Eigendecomposition not allowed with parameter bounds"
@@ -570,13 +570,13 @@ void ParameterSet::throwParameters(bool rethrowIfNotInPhysical_, double gain_){
               double aMax = par.getThrowLimits().max;
               if (not std::isfinite(aMin)) {
                 aMin = par.getPriorValue() - gain_*par.getStepSize();
-                LogWarning << "Free parameter " << par.getName()
+                LogNotice << "Free parameter " << par.getName()
                          << " thrown without lower bound (new: " << aMin << ")"
                          << std::endl;
               }
               if (not std::isfinite(aMax)) {
                 aMax = par.getPriorValue() + gain_*par.getStepSize();
-                LogWarning << "Free parameter " << par.getName()
+                LogNotice << "Free parameter " << par.getName()
                          << " thrown without upper bound (new: " << aMax << ")"
                          << std::endl;
               }
@@ -601,7 +601,7 @@ void ParameterSet::throwParameters(bool rethrowIfNotInPhysical_, double gain_){
             }
             if( not par.getThrowLimits().isInBounds(par.getThrowValue()) ){
               nThrowsOutOfBounds++;
-              LogWarning << par.getTitle() << " was thrown out of limits: "
+              LogNotice << par.getTitle() << " was thrown out of limits: "
                        << par.getThrowValue() << " -> " << par.getThrowLimits() << std::endl;
             }
           }
@@ -1215,7 +1215,7 @@ void ParameterSet::defineParameters(){
           ss << ". Please specify \"parameterIndex\" explicitly";
         }
         ss << ".";
-        LogWarning << ss.str() << std::endl;
+        LogNotice << ss.str() << std::endl;
       }
 
       par.setConfig( selectedParConfig );

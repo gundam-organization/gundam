@@ -656,7 +656,7 @@ void DataDispenser::configureImpl(){
         _parameters_.variableDict.count(varName) != 0 or _parameters_.variableDictTransform.count(varName) != 0,
         "Deprecated variablesTransform output \"" << varName << "\" collides with an existing variableDict entry."
     );
-    LogWarning << "Deprecated config field \"variablesTransform\" defines \"" << varName
+    LogNotice << "Deprecated config field \"variablesTransform\" defines \"" << varName
                << "\". Please use variableDict/evalFromLib instead." << std::endl;
     _parameters_.variableDictTransform[varName] = transform;
   }
@@ -797,7 +797,7 @@ void DataDispenser::load(Propagator& propagator_){
       ch.setParentPath(_cache_.propagatorPtr->getConfig().getParentPath());
       _cache_.propagatorPtr->setConfig(ch);
 
-      LogWarning << "Re-configuring the propagator with overriden parameters..." << std::endl;
+      LogNotice << "Re-configuring the propagator with overriden parameters..." << std::endl;
       _cache_.propagatorPtr->configure();
       _cache_.propagatorPtr->initialize();
     }
@@ -848,7 +848,7 @@ void DataDispenser::load(Propagator& propagator_){
              << std::endl;
     LogExit("Incorrect event selection or likelihood binning");
 #else
-    LogWarning << "Mismatch between event selection and likelihood definitions"
+    LogNotice << "Mismatch between event selection and likelihood definitions"
              << std::endl
              << "Events selected, but not included in likelihood: "
              << this->_unbinnedEvents_.getValue()
@@ -1300,7 +1300,7 @@ void DataDispenser::readAndFill(){
 
 }
 void DataDispenser::loadFromHistContent(){
-  LogWarning << "Creating dummy PhysicsEvent entries for loading hist content" << std::endl;
+  LogNotice << "Creating dummy PhysicsEvent entries for loading hist content" << std::endl;
 
   // non-trivial as we need to propagate systematics. Need to merge with the original data loader, but not straight forward?
   LogExitIf( _parameters_.useReweightEngine, "Hist loader not implemented for MC containers" );
