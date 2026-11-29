@@ -135,7 +135,7 @@ namespace JointProbability{
 
     if (std::isinf(chisq))
     {
-      LogAlert << "Infinite chi2 " << predVal << " " << dataVal
+      LogWarning << "Infinite chi2 " << predVal << " " << dataVal
                << err_ << " "
                << pred_ << std::endl;
     }

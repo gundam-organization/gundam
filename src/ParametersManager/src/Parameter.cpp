@@ -102,7 +102,7 @@ void Parameter::initializeImpl() {
 
   if( _priorValue_ <= _parameterLimits_.min or _priorValue_ >= _parameterLimits_.max ) {
     // the user should know. This will prevent Asimov fits from converging
-    LogAlert << "Prior value of \"" << getFullTitle() << "\" is set on the defined limits: " << _priorValue_ << " -> " << _parameterLimits_ << std::endl;
+    LogWarning << "Prior value of \"" << getFullTitle() << "\" is set on the defined limits: " << _priorValue_ << " -> " << _parameterLimits_ << std::endl;
   }
 
   // make sure the throws will always give parameters in bounds
@@ -169,13 +169,13 @@ void Parameter::setParameterValue(double parameterValue, bool force) {
       static bool once{false};
       if( not once and _owner_->isEnableEigenDecomp() and not this->isEigen() ){
         once = true;
-        LogAlert << "Not in domain error will appears since par limits can't directly be applied when using eigen decomp." << std::endl;
+        LogWarning << "Not in domain error will appears since par limits can't directly be applied when using eigen decomp." << std::endl;
       }
 
       if( not force ){ LogError << GundamUtils::Backtrace; std::exit(EXIT_FAILURE); }
 #ifdef DEBUG_BUILD
       LogDebug << GundamUtils::Backtrace;
-      LogAlert << "Forced continuation with invalid parameter" << std::endl;
+      LogWarning << "Forced continuation with invalid parameter" << std::endl;
 #endif
     }
 
@@ -187,7 +187,7 @@ void Parameter::setParameterValue(double parameterValue, bool force) {
 double Parameter::getParameterValue() const {
 #ifdef DEBUG_BUILD
   if ( isEnabled() and not isValueWithinBounds() ) {
-    LogAlert << "Getting out of bounds parameter: " << getSummary() << std::endl;
+    LogWarning << "Getting out of bounds parameter: " << getSummary() << std::endl;
     LogDebug << GundamUtils::Backtrace;
   }
 #endif

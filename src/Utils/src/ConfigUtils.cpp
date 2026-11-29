@@ -485,7 +485,7 @@ namespace ConfigUtils {
               LogError << _parentPath_ << ": found unmatching values for field \"" << collision.first->name << "\". Make sure they have the same value." << std::endl;
             }
             else{
-              LogAlertIf(doShowWarning(collision.first->name+":COLLISION")) << _parentPath_ << ": field \"" << collision.first->name << "\" has collisions with different keys: " << GenericToolbox::toString(collision.second) << std::endl;
+              LogWarningIf(doShowWarning(collision.first->name+":COLLISION")) << _parentPath_ << ": field \"" << collision.first->name << "\" has collisions with different keys: " << GenericToolbox::toString(collision.second) << std::endl;
             }
           }
         }
@@ -506,7 +506,7 @@ namespace ConfigUtils {
       }
       if( not invalidKeyList.empty() ){
         for( auto& invalidKey : invalidKeyList ){
-          LogAlert << _parentPath_ << ": key \"" << invalidKey << "\" has an invalid name. It won't be recognized by GUNDAM." << std::endl;
+          LogWarning << _parentPath_ << ": key \"" << invalidKey << "\" has an invalid name. It won't be recognized by GUNDAM." << std::endl;
 #ifdef DEBUG_BUILD
           LogNotice << "Possible missing key declaration: " << invalidKey << std::endl;
           LogNotice << "BackTrace: " << std::endl
@@ -534,7 +534,7 @@ namespace ConfigUtils {
       for( auto& field : _fieldDefinitionList_ ) {
         if( not hasField(field.name) ){ continue; }
         if( field.isRelocated() and doShowWarning(field.name+":RELOCATED") ){
-          LogAlert << _parentPath_ << ": field \"" << field.name << "\" should be moved to: " << field.message << std::endl;
+          LogWarning << _parentPath_ << ": field \"" << field.name << "\" should be moved to: " << field.message << std::endl;
         }
       }
     }
@@ -604,7 +604,7 @@ namespace ConfigUtils {
 
     if( not unusedKeyList.empty() ){
       for( auto& unusedKey : unusedKeyList ){
-        LogAlert << _parentPath_ << ": key \"" << unusedKey << "\" was ignored while parsing config. Is is context dependent option?" << std::endl;
+        LogWarning << _parentPath_ << ": key \"" << unusedKey << "\" was ignored while parsing config. Is is context dependent option?" << std::endl;
       }
     }
   }

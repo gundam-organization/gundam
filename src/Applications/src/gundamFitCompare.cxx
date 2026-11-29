@@ -99,7 +99,7 @@ int main( int argc, char** argv ){
   }
   outFile = TFile::Open(outPath.c_str(), "RECREATE");
 
-  LogAlert << std::endl << "Starting comparison..." << std::endl;
+  LogWarning << std::endl << "Starting comparison..." << std::endl;
 
   if( clp.isOptionTriggered("compare-event-trees") ){
 
@@ -124,7 +124,7 @@ int main( int argc, char** argv ){
   LogInfo << "Comparing postFit (normalized) errors..." << std::endl;
   makeErrorComparePlots(false, true);
 
-  LogAlert << std::endl << "Closing: " << outPath << std::endl;
+  LogWarning << std::endl << "Closing: " << outPath << std::endl;
   outFile->Close();
 
   g.goodbye();

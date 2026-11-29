@@ -154,7 +154,7 @@ void Propagator::throwStatErrors(){
   LogInfo << "Throwing statistical error..." << std::endl;
 
   if( not _enableStatThrowInToys_ ){
-    LogAlert << "Stat error throw is disabled. Skipping..." << std::endl;
+    LogWarning << "Stat error throw is disabled. Skipping..." << std::endl;
     return;
   }
 
@@ -163,7 +163,7 @@ void Propagator::throwStatErrors(){
     LogInfo << "enableEventMcThrow is enabled: throwing individual MC events" << std::endl;
     for( auto& sample : getSampleSet().getSampleList() ) {
       if( sample.isEventMcThrowDisabled() ){
-        LogAlert << "MC event throw is disabled for sample: " << sample.getName() << std::endl;
+        LogWarning << "MC event throw is disabled for sample: " << sample.getName() << std::endl;
       }
 
       sample.getHistogram().throwEventMcError();

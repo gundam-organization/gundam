@@ -211,7 +211,7 @@ void RootMinimizer::updateFitParameterFixedStates(){
     auto& fitPar = *(getMinimizerFitParameterPtr()[iFitPar]);
     if (fitPar.isFixed()) {
       if (fitPar.isEigen()) {
-        LogAlert << "Eigen decomposed parameters cannot be frozen, and remain free"
+        LogWarning << "Eigen decomposed parameters cannot be frozen, and remain free"
                  << std::endl;
       }
       getMinimizer()->FixVariable(iFitPar);
@@ -279,7 +279,7 @@ void RootMinimizer::minimize(){
   // calling the common routine
   this->MinimizerBase::minimize();
   updateFitParameterFixedStates();
-  LogAlertIf(isCheckFlatDirectionsBeforeMinimizeEnabled() and checkFlatDirections() > 0)
+  LogWarningIf(isCheckFlatDirectionsBeforeMinimizeEnabled() and checkFlatDirections() > 0)
   << "Flat LLH directions were detected, the fit might fail."
   << std::endl;
 
@@ -628,7 +628,7 @@ void RootMinimizer::calcErrors(){
 }
 int RootMinimizer::checkFlatDirections(){
   if( not isInitialized() or _rootMinimizer_ == nullptr ){
-    LogAlert << "Cannot check LLH flat directions before minimizer initialization." << std::endl;
+    LogWarning << "Cannot check LLH flat directions before minimizer initialization." << std::endl;
     return 0;
   }
   LogInfo << "Checking LLH flat directions..." << std::endl;
@@ -640,11 +640,11 @@ int RootMinimizer::checkFlatDirections(){
   double reference;
   try{ reference = evaluate(); }
   catch( const std::exception& error ){
-    LogAlert << "Cannot check LLH flat directions: " << error.what() << std::endl;
+    LogWarning << "Cannot check LLH flat directions: " << error.what() << std::endl;
     return 0;
   }
   if( not std::isfinite(reference) ){
-    LogAlert << "Cannot check LLH flat directions at non-finite LLH = " << reference << std::endl;
+    LogWarning << "Cannot check LLH flat directions at non-finite LLH = " << reference << std::endl;
     return 0;
   }
 
@@ -657,7 +657,7 @@ int RootMinimizer::checkFlatDirections(){
     const auto& bounds = par.getParameterLimits();
     double step = std::abs(par.getStepSize() * _stepSizeScaling_) * 0.01;
     if( not std::isfinite(step) or step <= 0 ){
-      LogAlert << "Cannot check LLH flat direction for " << par.getFullTitle()
+      LogWarning << "Cannot check LLH flat direction for " << par.getFullTitle()
                << ": value = " << value << ", invalid step = " << step << std::endl;
       continue;
     }
@@ -679,7 +679,7 @@ int RootMinimizer::checkFlatDirections(){
           x2 = value + direction * 2 * h;
         }
         if( x1 == value or x2 == value or x1 == x2 or h <= 0 ){
-          LogAlert << "Cannot resolve LLH probe steps for " << par.getFullTitle() << ": value = " << value << std::endl;
+          LogWarning << "Cannot resolve LLH probe steps for " << par.getFullTitle() << ": value = " << value << std::endl;
           break;
         }
         par.setParameterValue(x1, true);
@@ -689,7 +689,7 @@ int RootMinimizer::checkFlatDirections(){
         par.setParameterValue(value, true);
 
         if( not std::isfinite(f1) or not std::isfinite(f2) ){
-          LogAlert << "Non-finite LLH probe for " << par.getFullTitle() << ": value = " << value
+          LogWarning << "Non-finite LLH probe for " << par.getFullTitle() << ": value = " << value
                    << ", f0 = " << reference << ", f1 = " << f1 << ", f2 = " << f2 << std::endl;
           break;
         }
@@ -708,12 +708,12 @@ int RootMinimizer::checkFlatDirections(){
                 << ", f0 = " << reference << ", f1 = " << f1 << ", f2 = " << f2;
         ++nFlatDirections;
         if( firstDerivative == 0. and secondDerivative == 0. ){ LogError << message.str() << std::endl; }
-        else{ LogAlert << message.str() << std::endl; }
+        else{ LogWarning << message.str() << std::endl; }
       }
     }
     catch( const std::exception& error ){
       par.setParameterValue(value, true);
-      LogAlert << "Could not check LLH flat direction for " << par.getFullTitle()
+      LogWarning << "Could not check LLH flat direction for " << par.getFullTitle()
                << ": value = " << value << ", " << error.what() << std::endl;
     }
   }
@@ -721,7 +721,7 @@ int RootMinimizer::checkFlatDirections(){
   // values. These evaluations bypass fit counters/monitors.
   try{ evaluate(); }
   catch( const std::exception& error ){
-    LogAlert << "Could not restore LLH after checking flat directions: " << error.what() << std::endl;
+    LogWarning << "Could not restore LLH after checking flat directions: " << error.what() << std::endl;
   }
   return nFlatDirections;
 }
@@ -949,7 +949,7 @@ void RootMinimizer::writePostFitData( TDirectory* saveDir_) {
     }
 
 
-    if( hasNan ){ LogAlert << "Skipping cov matrix decomposition as NaN values are present." << std::endl; }
+    if( hasNan ){ LogWarning << "Skipping cov matrix decomposition as NaN values are present." << std::endl; }
     else{
       LogInfo << "Eigen decomposition of the post-fit covariance matrix" << std::endl;
       TMatrixDSymEigen decompCovMatrix(postfitCovarianceMatrix);
@@ -1680,7 +1680,7 @@ void RootMinimizer::updateBestfitCovCache(){
 void RootMinimizer::saveGradientSteps(TDirectory* saveDir){
 
   if( GundamGlobals::isLightOutputMode() ){
-    LogAlert << "Skipping saveGradientSteps as light output mode is fired." << std::endl;
+    LogWarning << "Skipping saveGradientSteps as light output mode is fired." << std::endl;
     return;
   }
 

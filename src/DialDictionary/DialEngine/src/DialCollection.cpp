@@ -178,7 +178,7 @@ void DialCollection::configureImpl() {
   if     ( initializeNormDialsWithParBinning() ){}
   else if( initializeDialsWithDefinition() ){}
   else {
-    LogAlert << std::endl << "No valid definition for DialCollection. Disabling." << std::endl;
+    LogWarning << std::endl << "No valid definition for DialCollection. Disabling." << std::endl;
     _isEnabled_ = false;
   }
 

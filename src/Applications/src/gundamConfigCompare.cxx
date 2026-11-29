@@ -125,7 +125,7 @@ void compareConfigStage(const JsonType& config1_, const JsonType& config2_){
         if( entry1_.is_array() and entry2_.is_array() ){
 
           if( entry1_.size() != entry2_.size() ){
-            LogAlert << path << "Array size mismatch: " << entry1_.size() << " <-> " << entry2_.size() << std::endl;
+            LogWarning << path << "Array size mismatch: " << entry1_.size() << " <-> " << entry2_.size() << std::endl;
             t.setColorBuffer( GenericToolbox::ColorCodes::magentaLightText );
             t << path.substr((path.size()<=maxLineLenght?0:path.size()-maxLineLenght), path.size()) << GenericToolbox::TablePrinter::NextColumn;
             t << "size(" << entry1_.size() << ")" << GenericToolbox::TablePrinter::NextColumn;

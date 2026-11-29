@@ -67,7 +67,7 @@ int main(int argc, char** argv){
   // Global parameters
   gRandom = new TRandom3(0);     // Initialize with a UUID
   if( clParser.isOptionTriggered("randomSeed") ){
-    LogAlert << "Using user-specified random seed: " << clParser.getOptionVal<ULong_t>("randomSeed") << std::endl;
+    LogWarning << "Using user-specified random seed: " << clParser.getOptionVal<ULong_t>("randomSeed") << std::endl;
     gRandom->SetSeed(clParser.getOptionVal<ULong_t>("randomSeed"));
   }
   else{
@@ -107,7 +107,7 @@ int main(int argc, char** argv){
     clParser.getOptionPtr("usePreFit")->setIsTriggered( true );
   }
 
-  LogAlertIf(clParser.isOptionTriggered("usePreFit")) << "Pre-fit mode enabled: will throw toys according to the prior covariance matrices..." << std::endl;
+  LogWarningIf(clParser.isOptionTriggered("usePreFit")) << "Pre-fit mode enabled: will throw toys according to the prior covariance matrices..." << std::endl;
 
   ConfigReader xsecConfig(ConfigUtils::readConfigFile( clParser.getOptionVal<std::string>("configFile") ));
   ConfigUtils::ConfigBuilder xcBuilder{xsecConfig.getConfig()};
@@ -225,7 +225,7 @@ int main(int argc, char** argv){
   if( clParser.isOptionTriggered("dryRun") ){
     std::cout << engineConfig.toString() << std::endl;
 
-    LogAlert << "Exiting as dry-run is set." << std::endl;
+    LogWarning << "Exiting as dry-run is set." << std::endl;
     return EXIT_SUCCESS;
   }
 

@@ -175,7 +175,7 @@ void ParametersManager::throwParametersFromParSetCovariance(){
       parSet.throwParameters(_reThrowParSetIfOutOfPhysical_);
     } // throw?
     else{
-      LogAlert << "No correlation matrix defined for " << parSet.getName() << ". NOT THROWING. (dev: could throw only with sigmas?)" << std::endl;
+      LogWarning << "No correlation matrix defined for " << parSet.getName() << ". NOT THROWING. (dev: could throw only with sigmas?)" << std::endl;
     }
   } // parSet
 }
@@ -229,7 +229,7 @@ void ParametersManager::throwParametersFromGlobalCovariance(bool quietVerbose_){
       auto* parPtr = _strippedParameterList_[iPar];
       parPtr->setThrowValue(parPtr->getPriorValue() + throws[iPar]);
       if( not parPtr->getThrowLimits().isInBounds(parPtr->getThrowValue()) ){
-        LogAlert << "Thrown value out of bounds -> " << parPtr->getThrowValue() << " not in: " << parPtr->getThrowLimits() << " for " << parPtr->getFullTitle() << std::endl;
+        LogWarning << "Thrown value out of bounds -> " << parPtr->getThrowValue() << " not in: " << parPtr->getThrowLimits() << " for " << parPtr->getFullTitle() << std::endl;
         rethrow = true; break;
       }
 
@@ -239,7 +239,7 @@ void ParametersManager::throwParametersFromGlobalCovariance(bool quietVerbose_){
 
       if( not parPtr->getPhysicalLimits().isInBounds( parPtr->getParameterValue() ) ) {
         rethrow = true;
-        LogAlert << "Thrown value out of physical bounds -> " << parPtr->getParameterValue() << " -> "
+        LogWarning << "Thrown value out of physical bounds -> " << parPtr->getParameterValue() << " -> "
                  << parPtr->getSummary() << std::endl;
         break;
       }
