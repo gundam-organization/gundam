@@ -46,7 +46,7 @@ endif( ENABLE_BATCH_MODE )
 
 ## Add the Logger
 add_definitions( -D LOGGER_TIME_FORMAT="\\\"%Y.%m.%d %H:%M:%S"\\\" )
-add_definitions( -D LOGGER_MAX_LOG_LEVEL_PRINTED=6 )
+add_definitions( -D LOGGER_MAX_LOG_LEVEL_PRINTED=7 )
 add_definitions( -D LOGGER_PREFIX_LEVEL=3 )
 
 if( ${CMAKE_BUILD_TYPE} MATCHES DEBUG OR ${ENABLE_DEV_MODE} )
