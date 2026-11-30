@@ -11,6 +11,7 @@
 #include "Logger.h"
 
 #include <sstream>
+#include <utility>
 
 
 // logger
@@ -179,6 +180,16 @@ void ParametersManager::throwParametersFromParSetCovariance(){
     }
   } // parSet
 }
+void ParametersManager::setGlobalCovarianceMatrix(std::shared_ptr<TMatrixD> covariance_, std::vector<Parameter*> parameters_){
+  LogThrowIf( covariance_ == nullptr or covariance_->GetNrows() != covariance_->GetNcols()
+              or covariance_->GetNrows() != parameters_.size(),
+              "Global covariance matrix dimensions must match its parameter list." );
+  _globalCovarianceMatrix_ = std::move(covariance_);
+  _globalCovParList_ = std::move(parameters_);
+  _strippedParameterList_.clear();
+  _strippedCovarianceMatrix_.reset();
+  _choleskyMatrix_.reset();
+}
 void ParametersManager::initializeStrippedGlobalCov(){
   LogInfo << "Creating stripped global covariance matrix..." << std::endl;
   LogThrowIf( _globalCovarianceMatrix_ == nullptr, "Global covariance matrix not set." );
@@ -213,11 +224,12 @@ void ParametersManager::throwParametersFromGlobalCovariance(bool quietVerbose_){
 
   Logger::ScopedMute muteLogger{quietVerbose_};
 
-  if( _choleskyMatrix_ == nullptr ){
+  if( _choleskyMatrix_ == nullptr and not _strippedParameterList_.empty() ){
     LogInfo << "Generating global cholesky matrix" << std::endl;
     _choleskyMatrix_ = std::shared_ptr<TMatrixD>(
         GenericToolbox::getCholeskyMatrix(_strippedCovarianceMatrix_.get())
     );
+    LogThrowIf( _choleskyMatrix_ == nullptr, "Could not decompose the covariance matrix for global toy throws." );
   }
 
   int throwNb{0};
@@ -225,7 +237,7 @@ void ParametersManager::throwParametersFromGlobalCovariance(bool quietVerbose_){
     throwNb++;
     bool rethrow{false};
     auto throws = GenericToolbox::throwCorrelatedParameters(_choleskyMatrix_.get());
-    for( int iPar = 0 ; iPar < _choleskyMatrix_->GetNrows() ; iPar++ ){
+    for( size_t iPar = 0 ; iPar < _strippedParameterList_.size() ; iPar++ ){
       auto* parPtr = _strippedParameterList_[iPar];
       parPtr->setThrowValue(parPtr->getPriorValue() + throws[iPar]);
       if( not parPtr->getThrowLimits().isInBounds(parPtr->getThrowValue()) ){
