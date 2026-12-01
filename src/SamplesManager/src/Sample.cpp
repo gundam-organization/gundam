@@ -81,16 +81,29 @@ bool Sample::isDatasetValid(const std::string& datasetName_) const {
   );
 }
 double Sample::getSumWeights() const{
+  if( _histogramSnapshot_ ){ return _histogramSnapshot_->sumWeights; }
   double output = std::accumulate(_eventList_.begin(), _eventList_.end(), double(0.),
                                   [](double sum_, const Event& ev_){ return sum_ + ev_.getEventWeight(); });
   return output;
 }
 size_t Sample::getNbBinnedEvents() const{
+  if( _histogramSnapshot_ ){ return _histogramSnapshot_->binnedEvents; }
   return std::accumulate(
       _eventList_.begin(), _eventList_.end(), size_t(0.),
       []( size_t sum_, const Event &ev_ ){
         return sum_ + (ev_.getIndices().bin != -1);
       });
+}
+void Sample::clearEventList(){
+  _eventList_.clear();
+  _histogramSnapshot_.reset();
+  _histogram_.clearSnapshot();
+}
+void Sample::copyHistogramSnapshotFrom(const Sample& source_){
+  LogThrowIf(not _eventList_.empty() or _histogram_.getNbBins() != source_._histogram_.getNbBins(),
+             "Cannot take the histogram snapshot for sample " << getName());
+  _histogram_.copySnapshotFrom(source_._histogram_);
+  _histogramSnapshot_ = HistogramSnapshot{source_.getNbBinnedEvents(), source_.getSumWeights()};
 }
 
 void Sample::reserveEventMemory(size_t dataSetIndex_, size_t nEvents, const Event &eventBuffer_,

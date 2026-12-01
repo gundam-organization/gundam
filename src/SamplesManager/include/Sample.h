@@ -15,6 +15,7 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 #include <vector>
 #include <string>
 
@@ -64,11 +65,14 @@ public:
   [[nodiscard]] bool isDatasetValid(const std::string& datasetName_) const;
   [[nodiscard]] double getSumWeights() const;
   [[nodiscard]] size_t getNbBinnedEvents() const;
+  [[nodiscard]] bool hasHistogramSnapshot() const{ return _histogramSnapshot_.has_value(); }
 
   // core
   void reserveEventMemory(size_t dataSetIndex_, size_t nEvents, const Event &eventBuffer_,
                           bool compactVariables_ = false);
   void shrinkEventList(size_t newTotalSize_);
+  void clearEventList();
+  void copyHistogramSnapshotFrom(const Sample& source_);
   // Keep the returned handle alive to receive notifications; dropping it unsubscribes.
   [[nodiscard]] std::shared_ptr<std::function<void()>> addBinningUpdateListener(std::function<void()> listener_);
   void updateEventBinning();
@@ -102,6 +106,11 @@ private:
   Histogram _histogram_{};
   std::vector<Event> _eventList_{};
   std::vector<DatasetProperties> _loadedDatasetList_{};
+  struct HistogramSnapshot {
+    size_t binnedEvents;
+    double sumWeights;
+  };
+  std::optional<HistogramSnapshot> _histogramSnapshot_;
 
 };
 

@@ -135,6 +135,7 @@ protected:
 private:
   // parameters
   bool _forceAsimovData_{false};
+  bool _useBinnedAsimov_{false};
   bool _applyInfinitePenaltyOnOutOfBoundPar_{false};
   DataType _dataType_{DataType::Asimov};
 
