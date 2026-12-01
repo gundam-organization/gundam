@@ -657,6 +657,10 @@ std::vector<std::string> PlotGenerator::fetchListOfVarToPlot(bool isData_) const
 
   return varNameList;
 }
+bool PlotGenerator::requiresDataEvents() const{
+  return _isEnabled_ and std::any_of(_histDefList_.begin(), _histDefList_.end(),
+      [](const auto& definition_){ return not definition_.noData; });
+}
 std::vector<std::string> PlotGenerator::fetchListOfSplitVarNames() const {
   std::vector<std::string> varNameList;
 
