@@ -17,6 +17,7 @@
 #include <limits>
 #include <map>
 #include <stdexcept>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -31,7 +32,10 @@ struct Backends::CudaBackendImpl {
   EventState eventState{};
   bool hasEventState{false};
   mutable bool gradientValidated{false};
+  bool hostDialBuffersReleased{false};
+  std::size_t dialCount{0}, payloadCount{0};
   std::vector<std::size_t> producerDials{};
+  std::vector<std::size_t> producerInputCounts{};
   std::vector<double> producerSlopes{};
   bool producerSlopesValid{false};
   bool hasSmoothedBinning{false};
@@ -173,11 +177,10 @@ void Backends::CudaBackend::build(const EngineView& engineView_) { buildShared(s
 
 void Backends::CudaBackend::buildShared(std::shared_ptr<const EngineView> engineView_) {
   _impl_->gradientValidated = false;
+  _impl_->hostDialBuffersReleased = false;
+  _impl_->dialCount = _impl_->payloadCount = 0;
+  _impl_->producerInputCounts.clear();
   _impl_->producerDials.clear(); _impl_->producerSlopes.clear(); _impl_->producerSlopesValid = false;
-  if( engineView_ ) for( std::size_t i = 0; i < engineView_->propagation.dials.size(); ++i ){
-    auto type = engineView_->propagation.dials[i].type;
-    if( type == BackendDialType::ExternalWeight || isTableDial(type) ) _impl_->producerDials.push_back(i);
-  }
   invalidateResult();
   _impl_->engineView.reset();
   _impl_->hasEventState = false;
@@ -188,6 +191,15 @@ void Backends::CudaBackend::buildShared(std::shared_ptr<const EngineView> engine
   _impl_->totals = {};
   _impl_->diagnostics = {{"available", false}};
   if( not engineView_ ){ throw std::runtime_error("CudaBackend requires a model."); }
+  const auto& model = engineView_->propagation;
+  _impl_->dialCount = model.dials.size();
+  _impl_->payloadCount = model.dialPayloads.size();
+  for( std::size_t i = 0; i < model.dials.size(); ++i ){
+    const auto& dial = model.dials[i];
+    if( dial.type != BackendDialType::ExternalWeight and not isTableDial(dial.type) ){ continue; }
+    _impl_->producerDials.push_back(i);
+    _impl_->producerInputCounts.push_back(dial.inputCount);
+  }
   const auto start = Clock::now();
   LogInfo << "Packing CUDA event model and execution indices on CPU..." << std::endl;
   const bool factorBins = _enableBinFactorization_ and _reusePrediction_ and _propagationMode_ == CudaPropagationMode::cachedResponses;
@@ -315,6 +327,27 @@ void Backends::CudaBackend::buildShared(std::shared_ptr<const EngineView> engine
 
 std::string Backends::CudaBackend::getDiagnostics() const { return _impl_->diagnostics.dump(); }
 
+bool Backends::CudaBackend::releaseHostDialDescriptors(EngineView& view_, bool prepareGradient_) {
+  auto& model = view_.propagation;
+  if( &view_ != _impl_->engineView.get() or model.dials.empty() ){ return false; }
+#ifdef GUNDAM_USING_CUDA
+  if( prepareGradient_ ){ _impl_->context->prepareGradient(view_); }
+#endif
+  auto release = [](auto& buffer_){
+    using Buffer = std::decay_t<decltype(buffer_)>;
+    const auto bytes = buffer_.capacity() * sizeof(typename Buffer::value_type);
+    Buffer{}.swap(buffer_);
+    return bytes;
+  };
+  const auto bytes = release(model.dials) + release(model.dialPayloads)
+      + release(model.compositePrograms) + release(model.compositeInstructions)
+      + release(model.compositeInputs) + release(model.formulaPrograms) + release(model.formulaInputs);
+  _impl_->hostDialBuffersReleased = true;
+  _impl_->gradientValidated = prepareGradient_;
+  LogInfo << "Released " << bytes << " bytes of host dial buffers after CUDA upload." << std::endl;
+  return true;
+}
+
 void Backends::CudaBackend::updateDataHistograms(std::shared_ptr<const EngineView> engineView_) {
   if( not engineView_ or engineView_.get() != _impl_->engineView.get() ){
     throw std::runtime_error("CUDA data updates require the existing shared engine layout.");
@@ -343,9 +376,12 @@ Backends::PropagationToken Backends::CudaBackend::requestPropagation(const Propa
   const auto start = Clock::now();
   try{
     const auto& view = getEngineView();
-    inputs_.validate(view.propagation);
+    inputs_.validate(view.propagation, _impl_->dialCount, [&](std::size_t index_){
+      return std::binary_search(_impl_->producerDials.begin(), _impl_->producerDials.end(), index_);
+    });
     _impl_->producerSlopes.clear(); _impl_->producerSlopesValid = true;
-    visitProducerGradientPublications(view.propagation,inputs_,_impl_->producerDials,
+    visitProducerGradientPublications(_impl_->dialCount, inputs_, _impl_->producerDials,
+        [&](std::size_t position_, std::size_t){ return _impl_->producerInputCounts[position_]; },
         [&](std::size_t, std::size_t, const std::vector<double>* row_, bool valid_){
       _impl_->producerSlopesValid = _impl_->producerSlopesValid and valid_;
       if( row_ ) _impl_->producerSlopes.insert(_impl_->producerSlopes.end(),row_->begin(),row_->end());
@@ -386,10 +422,10 @@ Backends::PropagationToken Backends::CudaBackend::requestPropagation(const Propa
     }
     if( _nextTokenId_ == 0 ){ throw std::runtime_error("CudaBackend token sequence exhausted."); }
     result.token = {_nextTokenId_++, true};
-    _impl_->timing.uniqueDialCount = view.propagation.dials.size();
-    _impl_->timing.cachedDialCount = _propagationMode_ == CudaPropagationMode::cachedResponses ? view.propagation.dials.size() : 0;
+    _impl_->timing.uniqueDialCount = _impl_->dialCount;
+    _impl_->timing.cachedDialCount = _propagationMode_ == CudaPropagationMode::cachedResponses ? _impl_->dialCount : 0;
     _impl_->timing.eventDialIndexCount = view.propagation.eventDialIndices.size();
-    _impl_->timing.splineScalarCount = view.propagation.dialPayloads.size();
+    _impl_->timing.splineScalarCount = _impl_->payloadCount;
     auto& totals = _impl_->totals;
     ++totals.propagationCount;
     _impl_->timing.propagationWallSeconds = elapsed(start);
@@ -522,7 +558,15 @@ Backends::BackendResourceUsage Backends::CudaBackend::getResourceUsage() const {
 
 void Backends::CudaBackend::validateLikelihoodGradient() const {
   if( !_impl_->gradientValidated ){
-    validateCudaGradient(getEngineView());
+    if( _impl_->hostDialBuffersReleased ){
+#ifdef GUNDAM_USING_CUDA
+      if( not _impl_->context->hasGradientBuffers() ){
+        throw std::runtime_error("CUDA analytic gradients require rebuilding the backend model.");
+      }
+#endif
+      validateGradientLikelihood(getEngineView().likelihood);
+    }
+    else{ validateCudaGradient(getEngineView()); }
     _impl_->gradientValidated = true;
   }
 }

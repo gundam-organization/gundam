@@ -226,11 +226,16 @@ TEST(BackendLikelihood, CpuUsesPortableEvaluatorWithoutCallback) {
 }
 
 namespace {
-  void checkDataHistogramUpdates(Backends::Backend& backend_, double tolerance_) {
+  void checkDataHistogramUpdates(Backends::Backend& backend_, double tolerance_, bool releaseHostDials_ = false) {
     using namespace Backends;
     auto view = std::make_shared<EngineView>(likelihoodView(LikelihoodKind::BarlowBeestonLiteGaussian));
     backend_.buildShared(view);
     EXPECT_EQ(&backend_.getEngineView(), view.get());
+    EngineView referenceView = *view;
+    if( releaseHostDials_ ){
+      ASSERT_TRUE(backend_.releaseHostDialDescriptors(*view, true));
+      EXPECT_EQ(view->propagation.dials.capacity(), 0u);
+    }
     PropagationInputs inputs;
     inputs.parameters.values = {1.};
     auto token = backend_.requestPropagation(inputs);
@@ -253,7 +258,8 @@ namespace {
       token = backend_.requestPropagation(inputs); // Identical MC parameters!
       backend_.wait(token);
       CpuBackend reference;
-      reference.build(*view);
+      referenceView.likelihood = view->likelihood;
+      reference.build(referenceView);
       const auto refToken = reference.requestPropagation(inputs);
       EXPECT_NEAR(backend_.getLikelihood(token), reference.getLikelihood(refToken), tolerance_);
       const auto gradient = backend_.getLikelihoodGradient(token);
@@ -555,7 +561,7 @@ TEST(BackendLikelihood, MpsUpdatesDataAndGradientBuffers) {
 #ifdef GUNDAM_TEST_CUDA_DEVICE
 TEST(BackendLikelihood, CudaUpdatesDataAndGradientBuffers) {
   Backends::CudaBackend backend;
-  checkDataHistogramUpdates(backend, 1.e-10);
+  checkDataHistogramUpdates(backend, 1.e-10, true);
 }
 #endif
 

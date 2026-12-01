@@ -184,7 +184,16 @@ Backends::CudaWeightModel Backends::makeCudaWeightModel(const EngineView& view_,
   else{ out.dials = model.dials; }
   NativeDialProgramModel native;
   native.build(model, out.dials);
-  if( not native.dials.empty() ){ out.dials = std::move(native.dials); }
+  if( not native.rootFormulaData.empty() ){
+    for( std::size_t i = 0; i < out.dials.size(); ++i ){
+      auto& dial = out.dials[i];
+      if( dial.type != BackendDialType::Formula ){ continue; }
+      const auto& [program, input] = native.rootFormulaData[i];
+      dial.formulaProgramIndex = program;
+      dial.firstFormulaInput = input;
+    }
+    decltype(native.rootFormulaData){}.swap(native.rootFormulaData);
+  }
   if( not native.compositeInstances.empty() or not native.formulaPrograms.empty() ){
     // Keep ordinary reweights and the surface suffix unchanged. Program roots
     // become contiguous by dependencies/template, enabling direct range dispatch.

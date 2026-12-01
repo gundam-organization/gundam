@@ -76,7 +76,7 @@ void Backends::CpuBackend::buildShared(std::shared_ptr<const EngineView> engineV
   LogInfo << "Preparing CPU execution programs and dial-response caches..." << std::endl;
   initializeThreads();
   validateCompositePrograms(_engineView_->propagation);
-  _nativePrograms_.build(_engineView_->propagation, _engineView_->propagation.dials, false);
+  _nativePrograms_.build(_engineView_->propagation, _engineView_->propagation.dials);
   std::size_t compositeScratchSize{0};
   for( const auto& program : _engineView_->propagation.compositePrograms ){
     compositeScratchSize = std::max(compositeScratchSize, program.scratchSize());

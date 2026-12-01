@@ -107,8 +107,8 @@ namespace {
     DeviceBuffer<Backends::CudaGradient::Dual> scratch;
     DeviceBuffer<double> constants, producerSlopes;
     DeviceBuffer<Backends::DeviceIndex> inputOffsets, eventOffsets;
-    Backends::CudaGradient::View view() const {
-      return {dials.data,inputs.data,payloads.data,formulas.data,instructions.data,constants.data,
+    Backends::CudaGradient::View view(const double* payloads_) const {
+      return {dials.data,inputs.data,payloads_,formulas.data,instructions.data,constants.data,
         formulaInputs.data,composites.data,nodes.data,edges.data,terms.data,blocks.data};
     }
     DeviceBuffer<Backends::GradientEvent<double>> events;
@@ -116,7 +116,7 @@ namespace {
     DeviceBuffer<Backends::BackendVariableResponseDescriptor> targets;
     DeviceBuffer<std::uint32_t> variableDials;
     DeviceBuffer<Backends::LikelihoodBin<double>> bins;
-    DeviceBuffer<double> payloads, contributions, total;
+    DeviceBuffer<double> contributions, total;
     DeviceBuffer<Backends::GradientSemantics::DialEvaluation<double>> responses, scales;
     DeviceBuffer<Backends::DeviceIndex> indices, offsets, occurrences;
   };
@@ -1248,14 +1248,23 @@ void Backends::CudaDeviceContext::updateDataHistograms(const LikelihoodView& lik
   if( bins.size() != b.likelihoodBins.size ){
     throw std::runtime_error("Cannot change the CUDA likelihood layout during a data update.");
   }
-  checkCuda(cudaStreamSynchronize(_impl_->stream), "data histogram update synchronization");
-  if( not bins.empty() ){
-    checkCuda(cudaMemcpyAsync(b.likelihoodBins.data, bins.data(), bins.size()*sizeof(bins.front()),
-                            cudaMemcpyHostToDevice, _impl_->stream), "data histogram upload");
-    checkCuda(cudaStreamSynchronize(_impl_->stream), "data histogram upload completion");
-  }
-  b.gradient.reset(); // Gradient bins contain data counts too.
+  auto gradientBins = b.gradient ? CudaGradientModel::packBins(bins, b.gradient->bins.size)
+                                 : std::vector<LikelihoodBin<double>>{};
+  const auto stream = _impl_->stream;
+  checkCuda(cudaStreamSynchronize(stream), "data histogram update synchronization");
   invalidate(); // Do not reuse a scalar likelihood computed with previous data.
+  try{
+    if( not bins.empty() ){
+      checkCuda(cudaMemcpyAsync(b.likelihoodBins.data, bins.data(), bins.size()*sizeof(bins.front()),
+                              cudaMemcpyHostToDevice, stream), "data histogram upload");
+    }
+    if( not gradientBins.empty() ){
+      checkCuda(cudaMemcpyAsync(b.gradient->bins.data, gradientBins.data(), gradientBins.size()*sizeof(gradientBins.front()),
+                              cudaMemcpyHostToDevice, stream), "gradient data histogram upload");
+    }
+    checkCuda(cudaStreamSynchronize(stream), "data histogram upload completion");
+  }
+  catch(...){ cudaStreamSynchronize(stream); throw; }
 }
 
 double Backends::CudaDeviceContext::readLikelihood() {
@@ -1390,7 +1399,7 @@ Backends::BackendResourceUsage Backends::CudaDeviceContext::getResourceUsage() c
       b.nextContributionOffsets, b.binningResults, b.contributions, b.nextContributions, b.sortedContributions);
   if( b.gradient ){
     const auto& g = *b.gradient;
-    usage.allocatedBytes += allocatedBufferBytes(g.dials, g.events, g.bins, g.payloads, g.contributions, g.total,
+    usage.allocatedBytes += allocatedBufferBytes(g.dials, g.events, g.bins, g.contributions, g.total,
                                                g.responses, g.scales, g.indices, g.offsets, g.occurrences, g.inputs, g.edges, g.directions,
                                                g.formulas, g.instructions, g.formulaInputs, g.composites, g.nodes, g.terms, g.blocks,
                                                g.scratch, g.constants, g.producerSlopes, g.inputOffsets, g.eventOffsets, g.originalEvents, g.targets, g.variableDials);
@@ -1404,6 +1413,40 @@ Backends::BackendResourceUsage Backends::CudaDeviceContext::getResourceUsage() c
   return usage;
 }
 
+bool Backends::CudaDeviceContext::hasGradientBuffers() const {
+  return bool(_impl_->buffers->gradient);
+}
+
+void Backends::CudaDeviceContext::prepareGradient(const EngineView& view_) {
+  DeviceScope scope(_impl_->deviceIndex);
+  auto& b = *_impl_->buffers;
+  if( b.gradient ){ return; }
+  const auto stream = _impl_->stream;
+  CudaGradientModel model;
+  model.build(view_);
+  auto pending = std::make_unique<GradientBuffers>();
+  auto& g = *pending;
+  g.work = model.work;
+  const auto& original = view_.propagation;
+  g.dials.upload(original.dials, stream);
+  g.originalEvents.upload(original.events,stream); g.targets.upload(original.variableResponses,stream);
+  g.variableDials.upload(original.variableDialIndices,stream);
+  g.inputs.upload(original.dialInputs,stream); g.edges.upload(original.compositeInputs,stream);
+  g.directions.upload(model.directions,stream); g.formulas.upload(model.formulas,stream);
+  g.instructions.upload(model.instructions,stream); g.constants.upload(model.constants,stream);
+  g.formulaInputs.upload(original.formulaInputs,stream); g.composites.upload(original.compositePrograms,stream);
+  g.nodes.upload(original.compositeInstructions,stream); g.terms.upload(original.tableTerms,stream);
+  g.blocks.upload(original.externalWeightBlocks,stream); g.scratch.allocate(std::max(std::size_t(1),model.scratchSize));
+  g.inputOffsets.upload(model.inputOffsets,stream); g.eventOffsets.upload(model.eventOffsets,stream);
+  g.producerSlopes.allocate(model.externalCount); g.events.upload(model.events, stream); g.bins.upload(model.bins, stream);
+  g.indices.upload(model.indices, stream);
+  g.offsets.upload(model.parameterOffsets, stream); g.occurrences.upload(model.parameterOccurrences, stream);
+  g.responses.allocate(model.directions.size()); g.scales.allocate(model.bins.size());
+  g.contributions.allocate(model.contributionCount); g.total.allocate(model.work.parameters);
+  checkCuda(cudaStreamSynchronize(stream), "gradient model upload");
+  b.gradient = std::move(pending);
+}
+
 std::vector<double> Backends::CudaDeviceContext::readGradient(const EngineView& view_, const std::vector<double>& producerSlopes_, BackendTimingSummary& timing_) {
   const auto wallStart = std::chrono::steady_clock::now();
   timing_.gradientWallSeconds = timing_.gradientModelPreparationSeconds = timing_.gradientDeviceSeconds = 0.;
@@ -1414,29 +1457,7 @@ std::vector<double> Backends::CudaDeviceContext::readGradient(const EngineView& 
   auto& b = *_impl_->buffers;
   const auto stream = _impl_->stream;
   if( !b.gradient ){
-    CudaGradientModel model;
-    model.build(view_);
-    auto pending = std::make_unique<GradientBuffers>();
-    auto& g = *pending;
-    g.work = model.work;
-    const auto& original = view_.propagation;
-    g.dials.upload(original.dials, stream);
-    g.originalEvents.upload(original.events,stream); g.targets.upload(original.variableResponses,stream);
-    g.variableDials.upload(original.variableDialIndices,stream);
-    g.inputs.upload(original.dialInputs,stream); g.edges.upload(original.compositeInputs,stream);
-    g.directions.upload(model.directions,stream); g.formulas.upload(model.formulas,stream);
-    g.instructions.upload(model.instructions,stream); g.constants.upload(model.constants,stream);
-    g.formulaInputs.upload(original.formulaInputs,stream); g.composites.upload(original.compositePrograms,stream);
-    g.nodes.upload(original.compositeInstructions,stream); g.terms.upload(original.tableTerms,stream);
-    g.blocks.upload(original.externalWeightBlocks,stream); g.scratch.allocate(std::max(std::size_t(1),model.scratchSize));
-    g.inputOffsets.upload(model.inputOffsets,stream); g.eventOffsets.upload(model.eventOffsets,stream);
-    g.producerSlopes.allocate(model.externalCount); g.events.upload(model.events, stream); g.bins.upload(model.bins, stream);
-    g.payloads.upload(original.dialPayloads, stream); g.indices.upload(model.indices, stream);
-    g.offsets.upload(model.parameterOffsets, stream); g.occurrences.upload(model.parameterOccurrences, stream);
-    g.responses.allocate(model.directions.size()); g.scales.allocate(model.bins.size());
-    g.contributions.allocate(model.contributionCount); g.total.allocate(model.work.parameters);
-    checkCuda(cudaStreamSynchronize(stream), "gradient model upload");
-    b.gradient = std::move(pending);
+    prepareGradient(view_);
     timing_.gradientModelPreparationSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now()-wallStart).count();
   }
   // Propagation has completed before this call; reuse its events without adding
@@ -1460,8 +1481,9 @@ std::vector<double> Backends::CudaDeviceContext::readGradient(const EngineView& 
   if( !producerSlopes_.empty() ) checkCuda(cudaMemcpyAsync(g.producerSlopes.data,producerSlopes_.data(),
       producerSlopes_.size()*sizeof(double),cudaMemcpyHostToDevice,stream),"producer gradient upload");
   record(1);
+  // The value packer preserves the original coefficient offsets and values.
   if( g.work.dials ) gradientDials<<<(g.work.dials+255)/256, 256, 0, stream>>>(
-      g.view(), g.directions.data, b.parameters.data, b.externalWeights.data, g.producerSlopes.data, g.scratch.data, g.responses.data, g.work.dials);
+      g.view(b.payloads.data), g.directions.data, b.parameters.data, b.externalWeights.data, g.producerSlopes.data, g.scratch.data, g.responses.data, g.work.dials);
   record(2);
   if( g.work.bins ) gradientBins<<<(g.work.bins+255)/256, 256, 0, stream>>>(
       g.bins.data, b.sums.data, b.sumSquares.data, g.scales.data, g.work.bins);

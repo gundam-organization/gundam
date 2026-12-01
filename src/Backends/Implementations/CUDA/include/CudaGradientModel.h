@@ -29,11 +29,16 @@ namespace Backends {
     std::vector<FormulaInstruction> instructions;
     std::vector<double> constants;
     std::size_t scratchSize{0}, contributionCount{0}, externalCount{0};
+    static std::vector<LikelihoodBin<double>> packBins(const std::vector<LikelihoodBin<double>>& bins_, std::size_t count_) {
+      std::vector<LikelihoodBin<double>> out(count_);
+      for( auto& bin : out ){ bin.ignored = 1; }
+      for( const auto& bin : bins_ ){ out.at(bin.globalBin) = bin; }
+      return out;
+    }
     void build(const EngineView& view_) {
       *this = CudaGradientModel(); validateCudaGradient(view_);
       const auto& m = view_.propagation;
-      bins.assign(m.totalBins, {}); for( auto& bin : bins ) bin.ignored = 1;
-      for( const auto& bin : packLikelihood<double>(view_.likelihood,m.totalBins) ) bins.at(bin.globalBin) = bin;
+      bins = packBins(packLikelihood<double>(view_.likelihood, m.totalBins), m.totalBins);
       for( const auto& f : m.formulaPrograms ){
         formulas.push_back({instructions.size(),f.instructions.size(),constants.size(),f.stackSize,f.nativePlan});
         instructions.insert(instructions.end(),f.instructions.begin(),f.instructions.end());

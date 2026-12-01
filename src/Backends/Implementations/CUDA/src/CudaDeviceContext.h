@@ -30,6 +30,8 @@ namespace Backends {
     void propagate(const PropagationInputs& inputs_, bool recomputeResponses_, bool reusePrediction_, BackendTimingSummary& timing_);
     double readLikelihood();
     void updateDataHistograms(const LikelihoodView& likelihood_);
+    [[nodiscard]] bool hasGradientBuffers() const;
+    void prepareGradient(const EngineView& view_);
     std::vector<double> readGradient(const EngineView& view_, const std::vector<double>& producerSlopes_, BackendTimingSummary& timing_);
     void readWeights(std::vector<double>& weights_);
     void readHistograms(std::vector<double>& sums_, std::vector<double>& sumSquares_,

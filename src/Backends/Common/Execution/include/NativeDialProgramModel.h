@@ -16,7 +16,6 @@ namespace Backends {
   struct NativeDialProgramModel {
     const BackendDialInputDescriptor* dialInputs{nullptr};
     const double* payloads{nullptr};
-    std::vector<BackendDialDescriptor> dials;
     std::vector<std::pair<std::size_t, std::size_t>> rootFormulaData;
     std::vector<FormulaProgram> formulaPrograms;
     std::vector<FormulaInput> formulaInputs;
@@ -25,8 +24,7 @@ namespace Backends {
     std::vector<CompositeInstruction> compositeInstructions;
     std::vector<BackendDialInputDescriptor> compositeInputs;
     std::vector<std::size_t> compositeNodeData;
-    void build(const PropagationView& source_, const std::vector<BackendDialDescriptor>& roots_,
-               bool copyRootDescriptors_ = true);
+    void build(const PropagationView& source_, const std::vector<BackendDialDescriptor>& roots_);
   };
 }
 #endif

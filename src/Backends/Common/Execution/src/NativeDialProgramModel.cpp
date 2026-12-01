@@ -216,12 +216,10 @@ namespace {
   };
 }
 
-void Backends::NativeDialProgramModel::build(const PropagationView& source_, const std::vector<BackendDialDescriptor>& roots_,
-                                            bool copyRootDescriptors_) {
+void Backends::NativeDialProgramModel::build(const PropagationView& source_, const std::vector<BackendDialDescriptor>& roots_) {
   *this = NativeDialProgramModel{};
   dialInputs = source_.dialInputs.data(); payloads = source_.dialPayloads.data();
   if( source_.formulaPrograms.empty() and source_.compositePrograms.empty() ){ return; }
-  if( copyRootDescriptors_ ){ dials = roots_; }
   for( const auto& program : source_.formulaPrograms ){ program.validate(); }
   validateCompositePrograms(source_);
   Builder builder{*this, source_};
@@ -229,15 +227,8 @@ void Backends::NativeDialProgramModel::build(const PropagationView& source_, con
     const auto& dial = roots_[i];
     validateFormulaDial(source_, dial);
     if( dial.type != BackendDialType::Formula ){ continue; }
-    const auto compiled = builder.formula(dial);
-    if( copyRootDescriptors_ ){
-      dials[i].formulaProgramIndex = compiled.first;
-      dials[i].firstFormulaInput = compiled.second;
-    }
-    else{
-      if( rootFormulaData.empty() ){ rootFormulaData.resize(roots_.size()); }
-      rootFormulaData[i] = compiled;
-    }
+    if( rootFormulaData.empty() ){ rootFormulaData.resize(roots_.size()); }
+    rootFormulaData[i] = builder.formula(dial);
   }
   compositeInstances.reserve(source_.compositePrograms.size());
   compositeNodeData.reserve(source_.compositeInstructions.size());

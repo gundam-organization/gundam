@@ -144,12 +144,19 @@ TEST(CudaBackendExternal, MatchesCpuWithSelectiveGenerationUploadsAndMixedDials)
         CudaBackend cuda;
         cuda.configure(ConfigReader(JsonType{{"propagationMode", mode}, {"weightLayout", layout}}));
         CpuBackend cpu;
-        cuda.build(model);
+        auto sharedModel = std::make_shared<EngineView>(model);
+        cuda.buildShared(sharedModel);
+        ASSERT_TRUE(cuda.releaseHostDialDescriptors(*sharedModel, false));
+        EXPECT_EQ(sharedModel->propagation.dialPayloads.capacity(), 0u);
         cpu.build(model);
         std::vector<double> first{10., 2., 4.}, second{3., 5.};
         PropagationInputs inputs;
         if( not externalOnly ){ inputs.parameters.values = {.4, -.2}; }
         inputs.externalWeights = {{first.data(), first.size(), 7, 1}, {second.data(), second.size(), 1, 1}, {nullptr, 0, 0, 1}};
+        inputs.externalDialGradientIndices = {4}; // Shift is not a producer.
+        inputs.externalDialGradients = {{1., 2.}};
+        EXPECT_THROW(cuda.requestPropagation(inputs), std::runtime_error);
+        inputs.externalDialGradientIndices = {0};
         const auto all = model.propagation.dials.size();
         compare(cuda, cpu, inputs, 3, 5, all);
         compare(cuda, cpu, inputs, 0, 0, cached ? 0 : all);
