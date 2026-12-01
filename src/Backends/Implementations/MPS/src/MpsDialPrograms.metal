@@ -27,13 +27,16 @@ ObservableScalar read_program_input(DeviceProgramInput input,
 ObservableScalar evaluate_formula_program(DeviceFormulaProgram program, uint firstInput,
     device const FormulaInstruction* instructions, device const ObservableScalar* constants,
     device const DeviceProgramInput* inputs, device const ObservableScalar* parameters,
-    device const ObservableScalar* frame, device ObservableScalar* stack) {
+    device const ObservableScalar* frame, device ObservableScalar* stack, device const uint* bindings) {
   uint top = 0;
   for( uint i = 0; i < program.instructionCount; ++i ){
     auto instruction = instructions[program.firstInstruction + i];
     auto op = instruction.opcode;
     if( op == FormulaOpcode::LoadInput ){
-      stack[top++] = read_program_input(inputs[firstInput + instruction.operand], parameters, frame);
+      auto input = inputs[firstInput + instruction.operand];
+      stack[top++] = input.source == ProgramInputSource::InstanceConstant
+          ? ObservableScalar(as_type<float>(bindings[input.index]), as_type<float>(bindings[input.index + 1]))
+          : read_program_input(input, parameters, frame);
       continue;
     }
     if( op == FormulaOpcode::LoadConstant ){ stack[top++] = constants[program.firstConstant + instruction.operand]; continue; }
@@ -111,8 +114,10 @@ ObservableScalar evaluate_composite_program(DevicePropagationDial root, DeviceDi
     device const DeviceFormulaProgram* formulas, device const FormulaInstruction* formulaInstructions,
     device const ObservableScalar* constants, device const DeviceProgramInput* inputs,
     device const DeviceDialInput* parameterInputs, device const ObservableScalar* parameters,
-    device const ObservableScalar* payloads, device ObservableScalar* allScratch) {
+    device const ObservableScalar* payloads, device ObservableScalar* allScratch,
+    device const uint* compositeBindings) {
   auto program = programs[root.programIndex];
+  auto bindings = compositeBindings + root.firstProgramInput;
   device ObservableScalar* scratch = allScratch + root.scratchOffset;
   device ObservableScalar* stack = scratch + root.stackOffset;
   for( uint i = 0; i < program.inputCount; ++i ){
@@ -125,11 +130,12 @@ ObservableScalar evaluate_composite_program(DevicePropagationDial root, DeviceDi
     ObservableScalar value(0), second(0);
     if( BackendDialType(dial.type) == BackendDialType::Formula ){
       value = evaluate_formula_program(formulas[dial.programIndex], dial.firstProgramInput,
-                  formulaInstructions, constants, inputs, parameters, scratch, stack);
+                  formulaInstructions, constants, inputs, parameters, scratch, stack, bindings);
     }
     else{
       if( instruction.inputCount ){ value = read_program_input(inputs[instruction.firstInput], parameters, scratch); }
       if( instruction.inputCount > 1 ){ second = read_program_input(inputs[instruction.firstInput + 1], parameters, scratch); }
+      dial.payloadOffset = bindings[i];
       value = evaluate_program_leaf(dial, value, second, payloads, true, instruction.inputMin, instruction.inputMax);
     }
     scratch[program.inputCount + i] = Backends::Semantics::processResponse(value, dial);

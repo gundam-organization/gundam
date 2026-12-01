@@ -79,7 +79,7 @@ Dual read(DeviceProgramInput input, device const S* parameters, device const Dua
 Dual formula(DeviceFormulaProgram program, uint firstInput,
     device const FormulaInstruction* instructions, device const S* constants,
     device const DeviceProgramInput* inputs, device const S* parameters,
-    device const Dual* frame, device Dual* stack, uint parameter) {
+    device const Dual* frame, device Dual* stack, uint parameter, device const uint* bindings) {
 #define GUNDAM_FORMULA_GRADIENT_MATH FormulaMath
 #define GUNDAM_FORMULA_GRADIENT_INV_SQRT_PI FormulaMath::invSqrtPi()
   uint top = 0;
@@ -87,7 +87,11 @@ Dual formula(DeviceFormulaProgram program, uint firstInput,
     auto instruction = instructions[program.firstInstruction+i];
     auto op = instruction.opcode;
     if( op == FormulaOpcode::LoadInput ){
-      stack[top++] = read(inputs[firstInput+instruction.operand], parameters, frame, parameter); continue;
+      auto input = inputs[firstInput+instruction.operand];
+      stack[top++] = input.source == ProgramInputSource::InstanceConstant
+          ? Dual(S(as_type<float>(bindings[input.index]), as_type<float>(bindings[input.index + 1])))
+          : read(input, parameters, frame, parameter);
+      continue;
     }
     if( op == FormulaOpcode::LoadConstant ){
       stack[top++] = Dual(constants[program.firstConstant+instruction.operand]); continue;

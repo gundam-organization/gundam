@@ -15,7 +15,8 @@ kernel void gradient_dials(
     device const Backends::DeviceCompositeInstruction* instructions [[buffer(13)]],
     device MpsGradient::Dual* allScratch [[buffer(14)]],
     device Backends::ObservableScalar* out [[buffer(15)]],
-    constant Backends::GradientWork<Backends::ObservableScalar>& work [[buffer(16)]], uint i [[thread_position_in_grid]]) {
+    constant Backends::GradientWork<Backends::ObservableScalar>& work [[buffer(16)]],
+    device const uint* compositeBindings [[buffer(17)]], uint i [[thread_position_in_grid]]) {
   using namespace Backends;
   using namespace MpsGradient;
   if( i >= work.dials ) return;
@@ -36,6 +37,7 @@ kernel void gradient_dials(
   }
   else if( kind == BackendDialType::Composite ){
     auto program = programs[dial.programIndex];
+    auto bindings = compositeBindings + dial.firstProgramInput;
     for( uint j = 0; j < range.count; ++j ){
       auto input = dialInputs[range.first+j];
       scratch[j] = mirror(Dual(parameters[input.index], j == direction.input ? S(1) : S(0)), input.useMirror, input.mirrorMin, input.mirrorRange);
@@ -46,12 +48,13 @@ kernel void gradient_dials(
       Dual result;
       if( BackendDialType(node.type) == BackendDialType::Formula ){
         result = formula(formulas[node.programIndex], node.firstProgramInput, formulaInstructions,
-            constants, programInputs, parameters, scratch, scratch+dial.stackOffset, uint(-1));
+            constants, programInputs, parameters, scratch, scratch+dial.stackOffset, uint(-1), bindings);
       }
       else{
         Dual first, second;
         if( instruction.inputCount ) first = read(programInputs[instruction.firstInput], parameters, scratch, uint(-1));
         if( instruction.inputCount > 1 ) second = read(programInputs[instruction.firstInput+1], parameters, scratch, uint(-1));
+        node.payloadOffset = bindings[j];
         result = leaf(node, first, second, payloads, true, instruction.inputMin, instruction.inputMax);
       }
       scratch[program.inputCount+j] = supervise(result, node);
@@ -66,7 +69,7 @@ kernel void gradient_dials(
       if( dialInputs[range.first+j].index == parameter ){ out[i] = S(0); return; }
     }
     value = formula(formulas[dial.programIndex], dial.firstProgramInput, formulaInstructions,
-        constants, programInputs, parameters, scratch, scratch, parameter);
+        constants, programInputs, parameters, scratch, scratch, parameter, nullptr);
   }
   else{
     Dual first, second;

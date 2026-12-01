@@ -120,10 +120,22 @@ bool Backends::MpsBackend::releaseHostDialDescriptors(EngineView& view_, bool pr
     _impl_->gradientValidated = true;
   }
   auto& dials = view_.propagation.dials;
-  const auto bytes = dials.capacity() * sizeof(BackendDialDescriptor);
-  std::vector<BackendDialDescriptor>{}.swap(dials);
+  auto& model = view_.propagation;
+  auto release = [](auto& buffer_){
+    using Buffer = std::decay_t<decltype(buffer_)>;
+    const auto bytes = buffer_.capacity() * sizeof(typename Buffer::value_type);
+    Buffer{}.swap(buffer_);
+    return bytes;
+  };
+  const auto bytes = release(dials)
+      + release(model.dialPayloads)
+      + release(model.compositePrograms)
+      + release(model.compositeInstructions)
+      + release(model.compositeInputs)
+      + release(model.formulaPrograms)
+      + release(model.formulaInputs);
   _impl_->hostDialDescriptorsReleased = true;
-  LogInfo << "Released " << bytes << " bytes of host dial descriptors after Metal upload." << std::endl;
+  LogInfo << "Released " << bytes << " bytes of host dial buffers after Metal upload." << std::endl;
   return true;
 }
 

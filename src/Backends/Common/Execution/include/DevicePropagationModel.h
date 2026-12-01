@@ -26,6 +26,9 @@ namespace Backends {
     std::vector<DeviceProgramInput> programInputs;
     std::vector<DeviceCompositeProgram> compositePrograms;
     std::vector<DeviceCompositeInstruction> compositeInstructions;
+    // Per instance, one payload offset per instruction followed by the
+    // high/low float words of event-bound constants.
+    std::vector<DeviceIndex> compositeBindings;
     std::size_t programScratchSize{0};
     DeviceIndex contributionCapacity{0};
     DeviceIndex histogramBins{0};

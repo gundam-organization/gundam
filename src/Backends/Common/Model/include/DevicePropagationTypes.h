@@ -71,7 +71,7 @@ namespace Backends {
     ObservableScalar mirrorMin, mirrorRange;
   };
   struct DeviceDialInputRange { DeviceIndex first, count; };
-  enum class ProgramInputSource : DeviceIndex { Parameter, Scratch, Constant };
+  enum class ProgramInputSource : DeviceIndex { Parameter, Scratch, Constant, InstanceConstant };
   // Program inputs are resolved during packing; mirrors belong to graph edges.
   struct DeviceProgramInput {
     ProgramInputSource source;

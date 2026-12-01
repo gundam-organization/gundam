@@ -129,6 +129,7 @@ void Backends::MpsEventPropagation::build(const PropagationView& model_, const L
         uploadAndRelease(Buffer::ProgramInputs, "program inputs", _packed_.programInputs);
         uploadAndRelease(Buffer::CompositePrograms, "composite programs", _packed_.compositePrograms);
         uploadAndRelease(Buffer::CompositeInstructions, "composite instructions", _packed_.compositeInstructions);
+        uploadAndRelease(Buffer::CompositeBindings, "composite bindings", _packed_.compositeBindings);
         break;
       case Section::Payloads:
         uploadAndRelease(Buffer::Payloads, "dial payloads", _packed_.payloads);
@@ -475,7 +476,7 @@ void Backends::MpsEventPropagation::propagateImpl(const PropagationInputs& input
   auto encoder = [command computeCommandEncoder];
   dispatch(encoder, Kernel::Dials, dialCount, {Buffer::Dials, Buffer::Parameters, Buffer::Payloads, Buffer::ExternalWeights, Buffer::Responses, Buffer::Control, Buffer::DialIndices, Buffer::DialRanges, Buffer::DialInputs, Buffer::DialInputRanges,
       Buffer::FormulaPrograms, Buffer::FormulaInstructions, Buffer::FormulaConstants, Buffer::ProgramInputs,
-      Buffer::CompositePrograms, Buffer::CompositeInstructions, Buffer::ProgramScratch});
+      Buffer::CompositePrograms, Buffer::CompositeInstructions, Buffer::ProgramScratch, Buffer::CompositeBindings});
   if( rebuildHistograms ){ encodeEventWeights(encoder); }
   if( rebin ){
     dispatch(encoder, Kernel::Binning, model.events.size(), {Buffer::Events, Buffer::Samples, Buffer::Nodes, Buffer::Bounds, Buffer::NodeBins,
@@ -697,7 +698,7 @@ std::string Backends::MpsEventPropagation::getDiagnostics() const {
   out["contributionCapacity"] = _packed_.contributionCapacity;
   out["histogramChunkCapacity"] = _packed_.histogramChunkCapacity;
   out["buffers"] = JsonType::array();
-  const char* names[]{"Events", "Samples", "Dials", "DialInputs", "DialInputRanges", "Targets", "Intervals", "Bins", "Nodes", "Bounds", "NodeBins", "ReusableBins", "WeightDialIndices", "VariableDialIndices", "Payloads", "Parameters", "ExternalWeights", "Responses", "DialIndices", "DialRanges", "Variables", "HostValues", "HostEdits", "DirtyEvents", "HardBins", "EventCounts", "Contributions", "ChangedSamples", "Control", "EventWeights", "BinCounts", "BinPositions", "BinContributions", "ChunkOffsets", "Chunks", "BinFactors", "BinFactorOffsets", "FactoredDialMask", "ResidualSums", "ResidualSquares", "PartialSums", "PartialSquares", "HistogramSums", "HistogramSquares", "ReadbackSums", "ReadbackSquares", "ReadbackVariables", "ReadbackBins", "ReadbackCounts", "ReadbackContributions", "ReadbackWeights", "FormulaPrograms", "FormulaInstructions", "FormulaConstants", "ProgramInputs", "CompositePrograms", "CompositeInstructions", "ProgramScratch", "LikelihoodBins", "LikelihoodCount", "LikelihoodPartials", "LikelihoodTotal", "LikelihoodReadback", "GradientDials", "GradientEvents", "GradientBins", "GradientIndices", "GradientOffsets", "GradientOccurrences", "GradientResponses", "GradientScales", "GradientContributions", "GradientTotal", "GradientReadback", "GradientBindings", "GradientRanges", "GradientInputOffsets", "GradientScratch", "GradientExternal", "GradientWork"};
+  const char* names[]{"Events", "Samples", "Dials", "DialInputs", "DialInputRanges", "Targets", "Intervals", "Bins", "Nodes", "Bounds", "NodeBins", "ReusableBins", "WeightDialIndices", "VariableDialIndices", "Payloads", "Parameters", "ExternalWeights", "Responses", "DialIndices", "DialRanges", "Variables", "HostValues", "HostEdits", "DirtyEvents", "HardBins", "EventCounts", "Contributions", "ChangedSamples", "Control", "EventWeights", "BinCounts", "BinPositions", "BinContributions", "ChunkOffsets", "Chunks", "BinFactors", "BinFactorOffsets", "FactoredDialMask", "ResidualSums", "ResidualSquares", "PartialSums", "PartialSquares", "HistogramSums", "HistogramSquares", "ReadbackSums", "ReadbackSquares", "ReadbackVariables", "ReadbackBins", "ReadbackCounts", "ReadbackContributions", "ReadbackWeights", "FormulaPrograms", "FormulaInstructions", "FormulaConstants", "ProgramInputs", "CompositePrograms", "CompositeInstructions", "CompositeBindings", "ProgramScratch", "LikelihoodBins", "LikelihoodCount", "LikelihoodPartials", "LikelihoodTotal", "LikelihoodReadback", "GradientDials", "GradientEvents", "GradientBins", "GradientIndices", "GradientOffsets", "GradientOccurrences", "GradientResponses", "GradientScales", "GradientContributions", "GradientTotal", "GradientReadback", "GradientBindings", "GradientRanges", "GradientInputOffsets", "GradientScratch", "GradientExternal", "GradientWork"};
   static_assert(sizeof(names) / sizeof(*names) == std::size_t(Buffer::Count));
   for( std::size_t i = 0; i < _buffers_.size(); ++i ){
     auto value = _buffers_[i];
@@ -775,7 +776,8 @@ std::vector<double> Backends::MpsEventPropagation::getLikelihoodGradient(const E
       {Buffer::GradientDials, Buffer::Dials, Buffer::GradientBindings, Buffer::GradientRanges,
        Buffer::Parameters, Buffer::Payloads, Buffer::ExternalWeights, Buffer::GradientExternal,
        Buffer::FormulaPrograms, Buffer::FormulaInstructions, Buffer::FormulaConstants, Buffer::ProgramInputs,
-       Buffer::CompositePrograms, Buffer::CompositeInstructions, Buffer::GradientScratch, Buffer::GradientResponses, Buffer::GradientWork});
+       Buffer::CompositePrograms, Buffer::CompositeInstructions, Buffer::GradientScratch, Buffer::GradientResponses,
+       Buffer::GradientWork, Buffer::CompositeBindings});
   dispatch(encoder, Kernel::GradientBins, _gradientWork_.bins,
       {Buffer::GradientBins, Buffer::HistogramSums, Buffer::HistogramSquares, Buffer::GradientScales, Buffer::GradientWork});
   dispatch(encoder, Kernel::GradientEvents, _gradientWork_.events,

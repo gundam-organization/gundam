@@ -4,12 +4,21 @@
 #include "Semantics/BackendDialSemantics.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <functional>
 #include <limits>
 #include <stdexcept>
+#include <string>
+#include <unordered_map>
 
 namespace {
+  // The packed Metal ABI stores only 32-bit words. Template identity includes
+  // exact packed floating-point bits, including signed zero and NaN settings.
+  static_assert(sizeof(Backends::DeviceCompositeProgram) == 4 * sizeof(Backends::DeviceIndex));
+  static_assert(sizeof(Backends::DeviceCompositeInstruction) == 37 * sizeof(Backends::DeviceIndex));
+  static_assert(sizeof(Backends::DeviceProgramInput) == 9 * sizeof(Backends::DeviceIndex));
+
   Backends::DeviceIndex index(std::size_t value_) {
     if( value_ >= std::numeric_limits<Backends::DeviceIndex>::max() ){
       throw std::runtime_error("Device propagation exceeds the 32-bit indexing limit.");
@@ -31,6 +40,34 @@ namespace {
     for( auto& bound : bounds ){
       bound.lower = std::nextafter(float(bound.lower), -std::numeric_limits<float>::infinity());
       bound.upper = std::nextafter(float(bound.upper), std::numeric_limits<float>::infinity());
+    }
+    if( dimension == 1 or dimension == 2 ){
+      // An overlap is maximal at some lower endpoint on each axis. Sweep the
+      // second axis among boxes covering each first-axis lower endpoint.
+      std::vector<std::pair<float, bool>> edges;
+      edges.reserve(2 * layout_.bins.size());
+      for( std::size_t a = 0; a < layout_.bins.size(); ++a ){
+        edges.clear();
+        const auto start = bounds[a * dimension].lower;
+        std::size_t active{0};
+        for( std::size_t b = 0; b < layout_.bins.size(); ++b ){
+          const auto& first = bounds[b * dimension];
+          if( start < first.lower or start > first.upper ){ continue; }
+          if( dimension == 1 ){ ++active; }
+          else{
+            const auto& second = bounds[b * dimension + 1];
+            edges.emplace_back(second.lower, false);
+            edges.emplace_back(second.upper, true);
+          }
+        }
+        std::sort(edges.begin(), edges.end()); // Open before closing at equal bounds.
+        for( const auto& edge : edges ){
+          if( edge.second ){ --active; }
+          else{ largest = std::max(largest, ++active); }
+        }
+        largest = std::max(largest, active);
+      }
+      return largest + 1;
     }
     // Supports sharing a point necessarily intersect pairwise. Maximum degree
     // gives a conservative capacity without a dense event x bin allocation.
@@ -87,21 +124,43 @@ void Backends::DevicePropagationModel::build(
       else{ programInputs.push_back(packInput(inputs.at(dial_.firstInput + binding.parameterIndex), composite_)); }
     }
   };
-  std::vector<std::size_t> compositeStackSizes;
+  struct CompositeInstance {
+    DeviceIndex program;
+    DeviceIndex firstBinding;
+    std::size_t stackSize;
+  };
+  std::vector<CompositeInstance> compositeInstances;
+  compositeInstances.reserve(model_.compositePrograms.size());
+  compositeBindings.reserve(model_.compositeInstructions.size());
+  std::unordered_map<std::string, DeviceIndex> templates;
   for( const auto& program : model_.compositePrograms ){
-    compositePrograms.push_back({index(compositeInstructions.size()), index(program.instructionCount),
-                                 index(program.inputCount), index(program.outputSlot)});
+    const auto firstInstruction = compositeInstructions.size();
+    const auto firstInput = programInputs.size();
+    const auto firstBinding = compositeBindings.size();
+    compositeBindings.resize(firstBinding + program.instructionCount);
     std::size_t stackSize{0};
     for( std::size_t i = 0; i < program.instructionCount; ++i ){
       const auto& source = model_.compositeInstructions[program.firstInstruction + i];
       DeviceCompositeInstruction packed{};
       packed.dial = packDial(source.dial);
-      packed.firstInput = index(programInputs.size());
+      compositeBindings[firstBinding + i] = packed.dial.payloadOffset;
+      packed.dial.payloadOffset = 0;
+      packed.firstInput = index(programInputs.size() - firstInput);
       packed.inputCount = index(source.dial.inputCount);
       packed.inputMin = scalar(source.inputMin);
       packed.inputMax = scalar(source.inputMax);
       if( source.dial.type == BackendDialType::Formula ){
         packFormula(source.dial, packed.dial, true);
+        for( auto j = packed.dial.firstProgramInput; j < programInputs.size(); ++j ){
+          auto& input = programInputs[j];
+          if( input.source != ProgramInputSource::Constant ){ continue; }
+          input.source = ProgramInputSource::InstanceConstant;
+          input.index = index(compositeBindings.size() - firstBinding);
+          compositeBindings.push_back(std::bit_cast<DeviceIndex>(input.value.high));
+          compositeBindings.push_back(std::bit_cast<DeviceIndex>(input.value.low));
+          input.value = {};
+        }
+        packed.dial.firstProgramInput = packed.firstInput;
         stackSize = std::max(stackSize, model_.formulaPrograms[source.dial.formulaProgramIndex].stackSize);
       }
       else{
@@ -111,8 +170,37 @@ void Backends::DevicePropagationModel::build(
       }
       compositeInstructions.push_back(packed);
     }
-    compositeStackSizes.push_back(stackSize);
+    DeviceCompositeProgram descriptor{0, index(program.instructionCount),
+                                       index(program.inputCount), index(program.outputSlot)};
+    std::string key(reinterpret_cast<const char*>(&descriptor), sizeof(descriptor));
+    if( program.instructionCount != 0 ){
+      key.append(reinterpret_cast<const char*>(compositeInstructions.data() + firstInstruction),
+                 program.instructionCount * sizeof(DeviceCompositeInstruction));
+    }
+    if( programInputs.size() != firstInput ){
+      key.append(reinterpret_cast<const char*>(programInputs.data() + firstInput),
+                 (programInputs.size() - firstInput) * sizeof(DeviceProgramInput));
+    }
+    const auto result = templates.try_emplace(std::move(key), index(compositePrograms.size()));
+    if( result.second ){
+      descriptor.firstInstruction = index(firstInstruction);
+      compositePrograms.push_back(descriptor);
+      for( auto i = firstInstruction; i < compositeInstructions.size(); ++i ){
+        auto& instruction = compositeInstructions[i];
+        instruction.firstInput = index(firstInput + instruction.firstInput);
+        if( BackendDialType(instruction.dial.type) == BackendDialType::Formula ){
+          instruction.dial.firstProgramInput = instruction.firstInput;
+        }
+      }
+    }
+    else{
+      compositeInstructions.resize(firstInstruction);
+      programInputs.resize(firstInput);
+    }
+    compositeInstances.push_back({result.first->second, index(firstBinding), stackSize});
   }
+  decltype(templates){}.swap(templates);
+  index(compositeBindings.size());
   std::size_t payloadCount = model_.dialPayloads.size();
   const bool hasInputRanges = std::any_of(model_.dials.begin(), model_.dials.end(), [](const auto& dial_){
     return dial_.type == BackendDialType::Bilinear or dial_.type == BackendDialType::Bicubic
@@ -148,10 +236,13 @@ void Backends::DevicePropagationModel::build(
         scratchSize = model_.formulaPrograms[dial.formulaProgramIndex].stackSize;
       }
       else{
-        packed.programIndex = index(dial.compositeProgram);
+        const auto& instance = compositeInstances[dial.compositeProgram];
+        packed.programIndex = instance.program;
+        // Composite roots use this offset for the instance binding words.
+        packed.firstProgramInput = instance.firstBinding;
         const auto& program = model_.compositePrograms[dial.compositeProgram];
         packed.stackOffset = index(program.scratchSize());
-        scratchSize = program.scratchSize() + compositeStackSizes[dial.compositeProgram];
+        scratchSize = program.scratchSize() + instance.stackSize;
       }
       programScratchSize = index(programScratchSize + scratchSize);
     }

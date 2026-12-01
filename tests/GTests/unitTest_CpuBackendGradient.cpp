@@ -2,6 +2,7 @@
 #include "../../src/Backends/Implementations/CUDA/include/CudaGradientModel.h"
 #include "../../src/Backends/Implementations/CUDA/include/CudaMigrationGradient.h"
 #ifdef GUNDAM_TEST_MPS_AVAILABLE
+#include "DevicePropagationModel.h"
 #include "MpsBackend.h"
 #endif
 #ifdef GUNDAM_TEST_CUDA_DEVICE
@@ -497,6 +498,50 @@ TEST(MpsBackendGradient, CompositeBranchesAndFormulaNodes) {
   MpsBackend backend;
   if( !backend.getCapabilities().supportsGpu ) GTEST_SKIP() << "Metal unavailable";
   checkCompositeBranchesAndFormulaNodes(backend);
+}
+
+TEST(MpsBackendGradient, SharedCompositeKeepsInstanceConstantsAndPayloadOffsets) {
+  MpsBackend backend;
+  if( not backend.getCapabilities().supportsGpu ){ GTEST_SKIP() << "Metal unavailable"; }
+  auto view = gradientModel(1., 1);
+  auto& model = view.propagation;
+  model.dialPayloads = {2., 3.};
+  model.formulaPrograms = {FormulaCompiler::compile("[p]*[scale]+[offset]", {"p", "scale", "offset"})};
+  model.compositeInputs = {{0}, {2}};
+  model.formulaInputs = {{0}, {-1, 4.}, {1}, {0}, {-1, 5.}, {1}};
+
+  for( std::size_t i = 0; i < model.dials.size(); ++i ){
+    auto& root = model.dials[i];
+    root.type = BackendDialType::Composite;
+    root.firstInput = 0;
+    root.inputCount = 2;
+    root.compositeProgram = i;
+    CompositeInstruction shift, formula;
+    shift.dial.type = BackendDialType::Shift;
+    shift.dial.payloadOffset = i;
+    shift.dial.payloadSize = 1;
+    formula.dial.type = BackendDialType::Formula;
+    formula.dial.inputCount = 2;
+    formula.dial.firstFormulaInput = 3 * i;
+    model.compositeInstructions.insert(model.compositeInstructions.end(), {shift, formula});
+    model.compositePrograms.push_back({2 * i, 2, 2, 3});
+  }
+
+  DevicePropagationModel packed;
+  packed.build(model);
+  ASSERT_EQ(packed.compositePrograms.size(), 1u);
+  ASSERT_EQ(packed.compositeInstructions.size(), 2u);
+  EXPECT_NE(packed.dials[0].firstProgramInput, packed.dials[1].firstProgramInput);
+
+  backend.build(view);
+  PropagationInputs inputs;
+  inputs.parameters.values = {.5, 1.};
+  const auto token = backend.requestPropagation(inputs);
+  backend.materialize(token, OutputRequest::EventWeights);
+  const auto& weights = backend.getEventWeightsHostView(token);
+  ASSERT_FALSE(weights.empty());
+  EXPECT_NEAR(weights.front(), .1 * (4. * .5 + 2.) * (5. * .5 + 3.), 1.e-12);
+  compareGradient(backend, inputs.parameters.values, 2.e-7);
 }
 #endif
 

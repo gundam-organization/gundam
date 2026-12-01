@@ -22,6 +22,7 @@ kernel void evaluate_propagation_dials(
     device const DeviceCompositeProgram* compositePrograms [[buffer(14)]],
     device const DeviceCompositeInstruction* compositeInstructions [[buffer(15)]],
     device ObservableScalar* programScratch [[buffer(16)]],
+    device const uint* compositeBindings [[buffer(17)]],
     uint gid [[thread_position_in_grid]]) {
   if( gid >= control.dialCount ){ return; }
   uint dialIndex = gid;
@@ -41,12 +42,12 @@ kernel void evaluate_propagation_dials(
   if( kind == BackendDialType::Formula ){
     device ObservableScalar* stack = programScratch + dial.scratchOffset;
     value = evaluate_formula_program(formulas[dial.programIndex], dial.firstProgramInput,
-                formulaInstructions, formulaConstants, programInputs, parameters, stack, stack);
+                formulaInstructions, formulaConstants, programInputs, parameters, stack, stack, nullptr);
   }
   else if( kind == BackendDialType::Composite ){
     value = evaluate_composite_program(dial, inputRanges[dialIndex], compositePrograms,
                 compositeInstructions, formulas, formulaInstructions, formulaConstants,
-                programInputs, dialInputs, parameters, payloads, programScratch);
+                programInputs, dialInputs, parameters, payloads, programScratch, compositeBindings);
   }
   else if( kind == BackendDialType::ExternalWeight ){ value = externalWeights[dial.externalIndex]; }
   else if( kind == BackendDialType::Tabulated || kind == BackendDialType::Kriged ){
