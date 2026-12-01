@@ -267,6 +267,10 @@ namespace {
 
 void Backends::CpuBackend::validateLikelihoodGradient() const {
   LogThrowIf(not _isBuilt_, "CPU gradient requires a built backend.");
+  const auto& model = _engineView_->propagation;
+  LogThrowIf((model.compositePrograms.empty() and not _nativePrograms_.compositeInstances.empty())
+          or (model.formulaPrograms.empty() and not _nativePrograms_.formulaPrograms.empty()),
+             "CPU gradient requires rebuilding the released dial programs.");
   if( _isGradientValidated_ ){ return; }
   validateGradientModel(*_engineView_);
   _isGradientValidated_ = true;

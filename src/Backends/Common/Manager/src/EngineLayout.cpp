@@ -35,14 +35,84 @@
 #include <functional>
 #include <stdexcept>
 #include <map>
+#include <optional>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
 
 namespace {
   using CompositePayloadMap = std::unordered_map<const DialBase*, std::pair<std::size_t, std::size_t>>;
+  constexpr auto unpackedPayload = std::numeric_limits<std::size_t>::max();
 
   using FormulaProgramMap = std::unordered_map<const RootFormula*, std::size_t>;
+
+  const RootFormula* getRootFormula(const DialBase* dial_){
+    const auto* eventFormula = dynamic_cast<const EventFormula*>(dial_);
+    return dynamic_cast<const RootFormula*>(eventFormula == nullptr ? dial_ : eventFormula->getFormula());
+  }
+
+  struct CompositeLeaf {
+    Backends::BackendDialType type;
+    const GenericToolbox::Range* bounds{nullptr};
+  };
+
+  std::optional<CompositeLeaf> classifyCompositeLeaf(const DialBase* dial_){
+    using Backends::BackendDialType;
+    if( dynamic_cast<const Norm*>(dial_) ){ return CompositeLeaf{BackendDialType::Norm}; }
+    if( dynamic_cast<const Shift*>(dial_) ){ return CompositeLeaf{BackendDialType::Shift}; }
+    if( const auto* spline = dynamic_cast<const CompactSpline*>(dial_) ){
+      return CompositeLeaf{BackendDialType::CompactSpline, &spline->getSplineBounds()};
+    }
+    if( const auto* spline = dynamic_cast<const UniformSpline*>(dial_) ){
+      return CompositeLeaf{BackendDialType::UniformSpline, &spline->getSplineBounds()};
+    }
+    if( const auto* spline = dynamic_cast<const MonotonicSpline*>(dial_) ){
+      return CompositeLeaf{BackendDialType::MonotonicSpline, &spline->getSplineBounds()};
+    }
+    if( const auto* spline = dynamic_cast<const GeneralSpline*>(dial_) ){
+      return CompositeLeaf{BackendDialType::GeneralSpline, &spline->getSplineBounds()};
+    }
+    if( dynamic_cast<const Graph*>(dial_) ){ return CompositeLeaf{BackendDialType::Graph}; }
+    if( dynamic_cast<const Bilinear*>(dial_) ){ return CompositeLeaf{BackendDialType::Bilinear}; }
+    if( dynamic_cast<const Bicubic*>(dial_) ){ return CompositeLeaf{BackendDialType::Bicubic}; }
+    return std::nullopt;
+  }
+
+  struct DialBufferSizes {
+    std::size_t payloads{0};
+    std::size_t formulaInputs{0};
+    std::size_t compositePrograms{0};
+    std::size_t compositeInstructions{0};
+    std::size_t compositeInputs{0};
+    CompositePayloadMap compositePayloads;
+
+    void countComposite(const CompositeDial& graph_){
+      // Compilation reports invalid nodes with their full path.
+      if( not graph_.isBound() ){ return; }
+      for( auto index : graph_.getEvaluationOrder() ){
+        const auto& node = graph_.getNodes().at(index);
+        const auto* dial = graph_.getNodeBindings().at(index).dial.get();
+        const auto inputs = std::count_if(node.inputs.begin(), node.inputs.end(),
+                                         [](const auto& input_){ return input_.eventVariable.empty(); });
+        if( const auto* nested = dynamic_cast<const CompositeDial*>(dial) ){
+          // Each mirrored argument and the supervised output get a unary instruction.
+          compositeInstructions += inputs + 1;
+          compositeInputs += inputs + 1;
+          countComposite(*nested);
+          continue;
+        }
+        ++compositeInstructions;
+        compositeInputs += inputs;
+        if( const auto* formula = getRootFormula(dial) ){
+          if( formula->getInputCount() >= 0 ){ formulaInputs += formula->getInputCount(); }
+        }
+        else if( const auto leaf = classifyCompositeLeaf(dial); leaf and leaf->type != Backends::BackendDialType::Norm
+                 and compositePayloads.try_emplace(dial, unpackedPayload, 0).second ){
+          payloads += leaf->type == Backends::BackendDialType::Shift ? 1 : dial->getDialData().size();
+        }
+      }
+    }
+  };
 
   bool compileFormula(Backends::PropagationView& model_, Backends::BackendDialDescriptor& dial_,
                       const DialBase* base_, FormulaProgramMap& programs_, const std::string& path_) {
@@ -143,42 +213,32 @@ namespace {
         }
         const auto* base = binding.dial.get();
         const GenericToolbox::Range* bounds = nullptr;
-        if( compileFormula(model_, dial, base, formulas_, path) ){}
-        else if( dynamic_cast<const Norm*>(base) ){ dial.type = BackendDialType::Norm; }
-        else if( dynamic_cast<const Shift*>(base) ){ dial.type = BackendDialType::Shift; }
-        else if( const auto* spline = dynamic_cast<const CompactSpline*>(base) ){
-          dial.type = BackendDialType::CompactSpline; bounds = &spline->getSplineBounds();
+        if( not compileFormula(model_, dial, base, formulas_, path) ){
+          const auto leaf = classifyCompositeLeaf(base);
+          if( not leaf ){
+            throw std::runtime_error("Unsupported dial type in backend composite at " + path + ": " + base->getDialTypeName());
+          }
+          dial.type = leaf->type;
+          bounds = leaf->bounds;
         }
-        else if( const auto* spline = dynamic_cast<const UniformSpline*>(base) ){
-          dial.type = BackendDialType::UniformSpline; bounds = &spline->getSplineBounds();
-        }
-        else if( const auto* spline = dynamic_cast<const MonotonicSpline*>(base) ){
-          dial.type = BackendDialType::MonotonicSpline; bounds = &spline->getSplineBounds();
-        }
-        else if( const auto* spline = dynamic_cast<const GeneralSpline*>(base) ){
-          dial.type = BackendDialType::GeneralSpline; bounds = &spline->getSplineBounds();
-        }
-        else if( dynamic_cast<const Graph*>(base) ){ dial.type = BackendDialType::Graph; }
-        else if( dynamic_cast<const Bilinear*>(base) ){ dial.type = BackendDialType::Bilinear; }
-        else if( dynamic_cast<const Bicubic*>(base) ){ dial.type = BackendDialType::Bicubic; }
-        else{ throw std::runtime_error("Unsupported dial type in backend composite at " + path + ": " + base->getDialTypeName()); }
         const bool surface = dial.type == BackendDialType::Bilinear or dial.type == BackendDialType::Bicubic;
         LogThrowIf(dial.type != BackendDialType::Shift and dial.type != BackendDialType::Formula and inputs.size() != (surface ? 2u : 1u),
                    "Invalid input count in backend composite at " << path);
         dial.allowExtrapolation = base->getAllowExtrapolation();
         if( bounds ){ instruction.inputMin = bounds->min; instruction.inputMax = bounds->max; }
         if( dial.type != BackendDialType::Norm and dial.type != BackendDialType::Formula ){
-          auto inserted = payloads_.emplace(base, std::make_pair(model_.dialPayloads.size(), 0));
-          if( inserted.second ){
+          auto& payload = payloads_.at(base);
+          if( payload.first == unpackedPayload ){
+            payload.first = model_.dialPayloads.size();
             if( const auto* shift = dynamic_cast<const Shift*>(base) ){ model_.dialPayloads.push_back(shift->getShiftValue()); }
             else{
               const auto& data = base->getDialData();
               model_.dialPayloads.insert(model_.dialPayloads.end(), data.begin(), data.end());
             }
-            inserted.first->second.second = model_.dialPayloads.size() - inserted.first->second.first;
+            payload.second = model_.dialPayloads.size() - payload.first;
           }
-          dial.payloadOffset = inserted.first->second.first;
-          dial.payloadSize = inserted.first->second.second;
+          dial.payloadOffset = payload.first;
+          dial.payloadSize = payload.second;
         }
         results[index] = emit(instruction, inputs);
       }
@@ -249,7 +309,7 @@ namespace {
     // compilation, preserving the first-encounter order of the dial indices.
     // This avoids geometric vector growth and its temporary payload copies.
     constexpr auto uncompiledDial = std::numeric_limits<std::uint32_t>::max();
-    std::size_t payloadCount{0};
+    DialBufferSizes sizes;
     std::size_t eventDialCount{0};
     LogInfo << "Counting unique dials and sizing model buffers across " << cache.size() << " event cache entries..." << std::endl;
     Backends::EventCacheProgress countProgress("Counting dials", cache.size());
@@ -264,15 +324,19 @@ namespace {
         if( not dialIndexMap.emplace(interface, uncompiledDial).second ){ continue; }
         const auto* dial = interface->getDialBaseRef();
         LogThrowIf(dial == nullptr, "Null DialBase while building EngineView.");
-        if( dynamic_cast<const CompositeDial*>(dial) != nullptr
-            or dynamic_cast<const RootFormula*>(dial) != nullptr
-            or dynamic_cast<const EventFormula*>(dial) != nullptr ){ continue; }
-        if( dynamic_cast<const Shift*>(dial) != nullptr ){ ++payloadCount; }
+        if( const auto* composite = dynamic_cast<const CompositeDial*>(dial) ){
+          ++sizes.compositePrograms;
+          sizes.countComposite(*composite);
+        }
+        else if( const auto* formula = getRootFormula(dial) ){
+          if( formula->getInputCount() >= 0 ){ sizes.formulaInputs += formula->getInputCount(); }
+        }
+        else if( dynamic_cast<const Shift*>(dial) != nullptr ){ ++sizes.payloads; }
         else if( dynamic_cast<const Norm*>(dial) == nullptr
                  and dynamic_cast<const ExternalWeightDispatcher*>(dial) == nullptr
                  and dynamic_cast<const Tabulated*>(dial) == nullptr
                  and dynamic_cast<const Kriged*>(dial) == nullptr ){
-          payloadCount += dial->getDialData().size();
+          sizes.payloads += dial->getDialData().size();
         }
       }
     }
@@ -281,14 +345,17 @@ namespace {
             << " s)." << std::endl;
     LogThrowIf(dialIndexMap.size() >= uncompiledDial, "Too many dials for EngineView indices.");
     propagation.dials.reserve(dialIndexMap.size());
-    propagation.dialPayloads.reserve(payloadCount);
+    propagation.dialPayloads.reserve(sizes.payloads);
+    propagation.compositePrograms.reserve(sizes.compositePrograms);
+    propagation.compositeInstructions.reserve(sizes.compositeInstructions);
+    propagation.compositeInputs.reserve(sizes.compositeInputs);
+    propagation.formulaInputs.reserve(sizes.formulaInputs);
     propagation.eventDialIndices.reserve(eventDialCount);
     // Dial collections share their input buffers. Keep each input sequence
     // once, including its parameter order and mirror settings.
     std::unordered_map<const DialInputBuffer*, std::size_t> inputOffsetMap{};
     std::unordered_map<const ExternalWeightBuffer*, std::size_t> externalSourceIndices{};
     std::unordered_map<const std::vector<double>*, std::size_t> tableSourceIndices{};
-    CompositePayloadMap compositePayloads;
     FormulaProgramMap formulaPrograms;
     std::size_t externalWeightCount{0};
     std::unordered_set<const DialInputBuffer*> variableInputBuffers;
@@ -353,7 +420,7 @@ namespace {
         if( compileFormula(propagation, dialRef, dialBase, formulaPrograms, "Formula") ){}
         else if( const auto* composite = dynamic_cast<const CompositeDial*>(dialBase) ){
           dialRef.type = Backends::BackendDialType::Composite;
-          dialRef.compositeProgram = compileComposite(propagation, *composite, compositePayloads, formulaPrograms);
+          dialRef.compositeProgram = compileComposite(propagation, *composite, sizes.compositePayloads, formulaPrograms);
         }
         else if( auto* external = dynamic_cast<const ExternalWeightDispatcher*>(dialBase) ){
           const auto& source = external->getWeightSource();

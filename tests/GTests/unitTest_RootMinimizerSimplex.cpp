@@ -272,6 +272,39 @@ TEST_F(RootMinimizerSimplex, MpsReleasesHostDialsAndHandlesGradientAfterDataUpda
 }
 #endif
 
+TEST_F(RootMinimizerSimplex, CpuRebuildsReleasedDialProgramsForGradient) {
+  FitterEngine engine;
+  initializeEngine(engine, "LeastSquares", "1 + [energy] * ([value] - 1)", true);
+  auto& manager = engine.getBackendsManager();
+  auto& likelihood = engine.getLikelihoodInterface();
+  auto& parameter = likelihood.getModelPropagator().getParametersManager()
+                        .getParameterSetsList().front().getParameterList().front();
+  auto evaluateReference = [&](double value_){
+    parameter.setParameterValue(value_, true);
+    likelihood.propagateAndEvalLikelihood();
+    return likelihood.getLastLikelihood();
+  };
+  constexpr double step = 1.e-5;
+  const double upper = evaluateReference(1.1 + step);
+  const double lower = evaluateReference(1.1 - step);
+  const double expected = evaluateReference(1.1);
+
+  manager.activate("CPU");
+  EXPECT_EQ(manager.getEngineView().propagation.formulaInputs.capacity(), 0u);
+  engine.evaluateLikelihood();
+  EXPECT_NEAR(likelihood.getLastLikelihood(), expected, 1.e-10);
+
+  ParameterGradient gradient;
+  gradient.resetValue(&parameter);
+  engine.evalGradient(gradient);
+  EXPECT_GT(manager.getEngineView().propagation.formulaInputs.size(), 0u);
+  EXPECT_NEAR(gradient.getValue(&parameter), (upper - lower) / (2 * step), 1.e-7);
+  EXPECT_NEAR(likelihood.getLastLikelihood(), expected, 1.e-10);
+  const auto* backend = manager.getBackend();
+  engine.evalGradient(gradient);
+  EXPECT_EQ(manager.getBackend(), backend);
+}
+
 TEST_F(RootMinimizerSimplex, BackendDataUpdatesPreserveModelAndInvalidateDeferredResults) {
   FitterEngine engine;
   initializeEngine(engine);

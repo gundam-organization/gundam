@@ -76,14 +76,7 @@ void Backends::CpuBackend::buildShared(std::shared_ptr<const EngineView> engineV
   LogInfo << "Preparing CPU execution programs and dial-response caches..." << std::endl;
   initializeThreads();
   validateCompositePrograms(_engineView_->propagation);
-  _nativePrograms_.build(_engineView_->propagation, _engineView_->propagation.dials);
-  for( std::size_t i = 0; i < _nativePrograms_.dials.size(); ++i ){
-    const auto& dial = _nativePrograms_.dials[i];
-    if( dial.type != BackendDialType::Formula ){ continue; }
-    if( _nativePrograms_.rootFormulaData.empty() ){ _nativePrograms_.rootFormulaData.resize(_nativePrograms_.dials.size()); }
-    _nativePrograms_.rootFormulaData[i] = {dial.formulaProgramIndex, dial.firstFormulaInput};
-  }
-  std::vector<BackendDialDescriptor>{}.swap(_nativePrograms_.dials);
+  _nativePrograms_.build(_engineView_->propagation, _engineView_->propagation.dials, false);
   std::size_t compositeScratchSize{0};
   for( const auto& program : _engineView_->propagation.compositePrograms ){
     compositeScratchSize = std::max(compositeScratchSize, program.scratchSize());
@@ -134,6 +127,27 @@ void Backends::CpuBackend::buildShared(std::shared_ptr<const EngineView> engineV
   _isBuilt_ = true;
   LogInfo << "CPU execution ready: " << model.events.size() << " events, "
           << model.dials.size() << " dials, " << model.totalBins << " bins in host memory." << std::endl;
+}
+
+bool Backends::CpuBackend::releaseHostDialDescriptors(EngineView& view_, bool prepareGradient_) {
+  if( not _isBuilt_ or prepareGradient_ or &view_ != _engineView_.get() ){ return false; }
+  auto& model = view_.propagation;
+  if( model.compositePrograms.empty() and model.formulaPrograms.empty() ){ return false; }
+
+  // Value propagation uses the native programs. The manager rebuilds the
+  // generic programs if an analytic gradient is requested later.
+  const auto bytes = model.compositePrograms.capacity() * sizeof(CompositeProgram)
+      + model.compositeInstructions.capacity() * sizeof(CompositeInstruction)
+      + model.compositeInputs.capacity() * sizeof(BackendDialInputDescriptor)
+      + model.formulaPrograms.capacity() * sizeof(FormulaProgram)
+      + model.formulaInputs.capacity() * sizeof(FormulaInput);
+  std::vector<CompositeProgram>{}.swap(model.compositePrograms);
+  std::vector<CompositeInstruction>{}.swap(model.compositeInstructions);
+  std::vector<BackendDialInputDescriptor>{}.swap(model.compositeInputs);
+  std::vector<FormulaProgram>{}.swap(model.formulaPrograms);
+  std::vector<FormulaInput>{}.swap(model.formulaInputs);
+  LogInfo << "Released " << bytes << " bytes of generic CPU dial program buffers." << std::endl;
+  return true;
 }
 
 void Backends::CpuBackend::updateDataHistograms(std::shared_ptr<const EngineView> engineView_) {

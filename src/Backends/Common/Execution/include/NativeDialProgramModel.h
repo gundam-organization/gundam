@@ -25,7 +25,8 @@ namespace Backends {
     std::vector<CompositeInstruction> compositeInstructions;
     std::vector<BackendDialInputDescriptor> compositeInputs;
     std::vector<std::size_t> compositeNodeData;
-    void build(const PropagationView& source_, const std::vector<BackendDialDescriptor>& roots_);
+    void build(const PropagationView& source_, const std::vector<BackendDialDescriptor>& roots_,
+               bool copyRootDescriptors_ = true);
   };
 }
 #endif
