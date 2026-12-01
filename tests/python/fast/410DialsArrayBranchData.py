@@ -41,11 +41,13 @@ def write_input(path, offset, variant="regular"):
   for (int event = OFFSET; event < OFFSET + 3; ++event) {
     std::vector<double> knots{-1., 0., 1., 2. + event};
     if (variant == "edge") knots.resize(event % 4);
+    if (variant == "trimmed") knots.erase(knots.begin());
     xs.Set(knots.size()); ys.Set(knots.size()); graph->Set(knots.size());
     for (int point = 0; point < int(knots.size()); ++point) {
       double x = knots[point];
       double y = 1. + (event + 1)*.125*x*x;
       if (variant == "edge" && event == 1) y = 1.25;
+      if (variant == "untrimmed" && x == -1.) y = 3.;
       xs[point] = x; ys[point] = y;
       graph->SetPoint(point, x, y);
     }
@@ -61,7 +63,8 @@ def write_input(path, offset, variant="regular"):
     subprocess.run(["root", "-n", "-l", "-b", "-q", str(macro)], check=True)
 
 
-def evaluate(paths, branch_data, backend, dial_type="Spline", options="", knot_limits=None, friend_paths=None):
+def evaluate(paths, branch_data, backend, dial_type="Spline", options="", knot_limits=None,
+             friend_paths=None, definition_range=None):
     import json
     import GUNDAM
     print("Testing module:", GUNDAM.__file__, flush=True)
@@ -104,6 +107,7 @@ likelihoodInterfaceConfig:
             - dialType: {dial_type}
               options: {json.dumps(options)}
               {"knotResponseLimits: " + json.dumps(knot_limits) if knot_limits is not None else ""}
+              {"definitionRange: " + json.dumps(definition_range) if definition_range is not None else ""}
               {branch_data}
               dialInputList: [{{name: p}}]
 """)
@@ -160,6 +164,20 @@ def main(full=False):
         raise RuntimeError(f"Unexpected prior sum: {reference}")
     if math.isclose(reference[2][0], reference[0][0]):
         raise RuntimeError("Spline response did not change")
+
+    # The discarded knot lies off the parabola through the retained points.
+    trimmed = Path.cwd() / "410DialsArrayBranchData-trimmed.root"
+    untrimmed = Path.cwd() / "410DialsArrayBranchData-untrimmed.root"
+    write_input(trimmed, 0, "trimmed")
+    write_input(untrimmed, 0, "untrimmed")
+    for backend in (False, True):
+        expected = evaluate([trimmed], "dialBranchData: graph", backend, options="not-a-knot")
+        actual = evaluate([untrimmed], "dialBranchData: graph", backend, options="not-a-knot",
+                          definition_range=[0., 4.])
+        assert all(math.isclose(a, b, rel_tol=1e-7, abs_tol=1e-7)
+                   for result, expected_step in zip(actual, expected)
+                   for a, b in zip(result, expected_step)), (backend, actual, expected)
+
     # Three files with two readers force a reader to cross a file boundary.
     # The arrays live in friends, so cached branch pointers must be refreshed.
     import uproot
