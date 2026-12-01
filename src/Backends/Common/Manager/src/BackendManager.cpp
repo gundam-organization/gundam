@@ -395,7 +395,7 @@ void Backends::BackendManager::activateImpl(const std::string& name_, const Conf
   LogThrowIf(found == _availableBackendList_.end(), "Backend is not available in this build: " << name_);
   // Validate overrides before releasing the active backend. Configuration never allocates device buffers.
   const auto config = config_ == nullptr ? found->config : *config_;
-  LogInfo << "Initializing " << name_ << " backend..." << std::endl;
+  LogNotice << "Initializing " << name_ << " backend..." << std::endl;
   const auto start = std::chrono::steady_clock::now();
   auto replacement = makeBackend(name_);
   replacement->configure(config);
