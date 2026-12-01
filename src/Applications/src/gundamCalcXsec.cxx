@@ -23,6 +23,7 @@
 #include <string>
 #include <vector>
 #include <map>
+#include <utility>
 
 
 int main(int argc, char** argv){
@@ -265,12 +266,58 @@ int main(int argc, char** argv){
     RootUtils::ObjectReader::readObject<TH2D>(
         fitterRootFile.get(), "FitterEngine/postFit/Hesse/hessian/postfitCovarianceOriginal_TH2D",
         [&](TH2D* hCovPostFit_){
-          propagator.getParametersManager().setGlobalCovarianceMatrix(std::make_shared<TMatrixD>(hCovPostFit_->GetNbinsX(), hCovPostFit_->GetNbinsX()));
-          for( int iBin = 0 ; iBin < hCovPostFit_->GetNbinsX() ; iBin++ ){
-            for( int jBin = 0 ; jBin < hCovPostFit_->GetNbinsX() ; jBin++ ){
-              (*propagator.getParametersManager().getGlobalCovarianceMatrix())[iBin][jBin] = hCovPostFit_->GetBinContent(1 + iBin, 1 + jBin);
+          const int nBins = hCovPostFit_->GetNbinsX();
+          LogThrowIf( nBins != hCovPostFit_->GetNbinsY(), "Post-fit covariance histogram must be square." );
+
+          auto& parametersManager = propagator.getParametersManager();
+          std::map<std::string, Parameter*> parametersByTitle;
+          for( auto& parSet : parametersManager.getParameterSetsList() ){
+            for( auto& par : parSet.getParameterList() ){
+              const auto title = par.getFullTitle();
+              const auto inserted = parametersByTitle.emplace(title, &par).second;
+              LogThrowIf( not inserted, "Ambiguous post-fit covariance parameter title: " << title );
             }
           }
+
+          std::map<std::string, int> columnsByTitle;
+          for( int column = 1; column <= nBins; ++column ){
+            const std::string title = hCovPostFit_->GetYaxis()->GetBinLabel(column);
+            LogThrowIf( title.empty(), "Missing post-fit covariance label on Y axis bin " << column );
+            const auto inserted = columnsByTitle.emplace(title, column).second;
+            LogThrowIf( not inserted, "Duplicate post-fit covariance label on Y axis: " << title );
+          }
+
+          std::vector<Parameter*> throwParameters;
+          std::vector<int> rowBins;
+          std::vector<int> columnBins;
+          std::vector<bool> matchedColumns(nBins + 1, false);
+          // Use the labels in the original parameter basis. The exporter omits zero-variance parameters.
+          for( int row = 1; row <= nBins; ++row ){
+            const std::string title = hCovPostFit_->GetXaxis()->GetBinLabel(row);
+            LogThrowIf( title.empty(), "Missing post-fit covariance label on X axis bin " << row );
+            const auto column = columnsByTitle.find(title);
+            LogThrowIf( column == columnsByTitle.end(), "Missing post-fit covariance column for " << title );
+            LogThrowIf( matchedColumns[column->second], "Duplicate post-fit covariance label on X axis: " << title );
+            matchedColumns[column->second] = true;
+            const auto found = parametersByTitle.find(title);
+            LogThrowIf( found == parametersByTitle.end(), "Unknown post-fit covariance parameter: " << title );
+            auto* par = found->second;
+            if( not par->getOwner()->isEnabled() or not par->isEnabled() or par->isFixed() or par->isPenaltyDisabled() ){ continue; }
+            if( hCovPostFit_->GetBinContent(row, column->second) == 0 ){ continue; }
+            throwParameters.emplace_back(par);
+            rowBins.emplace_back(row);
+            columnBins.emplace_back(column->second);
+          }
+
+          const int nThrow = int(throwParameters.size());
+          LogInfo << "Matched " << nThrow << " parameters for post-fit toys." << std::endl;
+          auto covariance = std::make_shared<TMatrixD>(nThrow, nThrow);
+          for( int iPar = 0; iPar < nThrow; ++iPar ){
+            for( int jPar = 0; jPar < nThrow; ++jPar ){
+              (*covariance)[iPar][jPar] = hCovPostFit_->GetBinContent(rowBins[iPar], columnBins[jPar]);
+            }
+          }
+          parametersManager.setGlobalCovarianceMatrix(std::move(covariance), std::move(throwParameters));
         }
     );
   }
