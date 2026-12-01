@@ -66,7 +66,8 @@ public:
   [[nodiscard]] size_t getNbBinnedEvents() const;
 
   // core
-  void reserveEventMemory(size_t dataSetIndex_, size_t nEvents, const Event &eventBuffer_);
+  void reserveEventMemory(size_t dataSetIndex_, size_t nEvents, const Event &eventBuffer_,
+                          bool compactVariables_ = false);
   void shrinkEventList(size_t newTotalSize_);
   // Keep the returned handle alive to receive notifications; dropping it unsubscribes.
   [[nodiscard]] std::shared_ptr<std::function<void()>> addBinningUpdateListener(std::function<void()> listener_);
