@@ -27,6 +27,7 @@ public:
   void setReThrowParSetIfOutOfPhysical(bool reThrowParSetIfOutOfPhysical_){ _reThrowParSetIfOutOfPhysical_ = reThrowParSetIfOutOfPhysical_; }
   void setThrowToyParametersWithGlobalCov(bool throwToyParametersWithGlobalCov_){ _throwToyParametersWithGlobalCov_ = throwToyParametersWithGlobalCov_; }
   void setGlobalCovarianceMatrix(const std::shared_ptr<TMatrixD> &globalCovarianceMatrix){ _globalCovarianceMatrix_ = globalCovarianceMatrix; }
+  void setGlobalCovarianceMatrix(std::shared_ptr<TMatrixD> covariance_, std::vector<Parameter*> parameters_);
 
   // const getters
   [[nodiscard]] auto& getGlobalCovarianceMatrix() const{ return _globalCovarianceMatrix_; }
