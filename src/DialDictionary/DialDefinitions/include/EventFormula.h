@@ -34,8 +34,14 @@ public:
   [[nodiscard]] const Definition& getDefinition() const{ return *_definition_; }
   [[nodiscard]] const std::vector<double>& getEventValues() const{ return _eventValues_; }
 
+  static void appendEventValues(std::vector<double>& values_, const Definition& definition_, const Event& event_,
+                                const DialInputBuffer::ParameterReference::MirrorEdges& mirrorEdges_);
+  [[nodiscard]] static DialInputBuffer bindInputs(const Definition& definition_, const double* eventValues_,
+                                                  const DialInputBuffer& input_);
+  [[nodiscard]] static double evalParameterGradient(const DialBase& formula_, const Definition& definition_,
+                                                      const DialInputBuffer& boundInput_, int parameterIndex_);
+
 private:
-  [[nodiscard]] DialInputBuffer bindInputs(const DialInputBuffer& input_) const;
   // Owned by the source DialCollection, like the input buffer and supervisor.
   const DialBase* _formula_;
   std::shared_ptr<const Definition> _definition_;

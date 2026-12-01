@@ -97,9 +97,10 @@ CompositeDial::CompositeDial(ConfigReader config_, int inputCount_, const std::f
   LogThrowIf(_definition_->evaluationOrder.size() != _definition_->nodes.size(), "Composite: every node must contribute to output");
 }
 
-std::shared_ptr<const CompositeDial::NodeSettings> CompositeDial::NodeSettingsCache::get(
+const CompositeDial::NodeSettings* CompositeDial::NodeSettingsCache::get(
     const DialInterface& interface_, size_t inputCount_,
-    const std::optional<DialInputBuffer::ParameterReference::MirrorEdges>& mirror_){
+    const std::optional<DialInputBuffer::ParameterReference::MirrorEdges>& mirror_,
+    const std::shared_ptr<const EventFormula::Definition>& eventFormula_){
   const auto& supervisor = *interface_.getResponseSupervisorRef();
   const auto& inputs = interface_.getInputBufferRef()->getInputParameterIndicesList();
   LogThrowIf(not mirror_ and inputs.size() != inputCount_, "Composite node input buffer size mismatch");
@@ -113,7 +114,8 @@ std::shared_ptr<const CompositeDial::NodeSettings> CompositeDial::NodeSettingsCa
   };
   std::lock_guard<std::mutex> lock(_mutex_);
   for( const auto& settings : _entries_ ){
-    if( not settings->supervisor.isEquivalentTo(supervisor) or settings->mirrorEdges.size() != inputCount_ ){ continue; }
+    if( settings->eventFormula != eventFormula_ or not settings->supervisor.isEquivalentTo(supervisor)
+        or settings->mirrorEdges.size() != inputCount_ ){ continue; }
     bool matches = true;
     for( size_t index = 0; index < inputCount_; ++index ){
       const auto& stored = settings->mirrorEdges[index];
@@ -123,18 +125,34 @@ std::shared_ptr<const CompositeDial::NodeSettings> CompositeDial::NodeSettingsCa
         break;
       }
     }
-    if( matches ){ return settings; }
+    if( matches ){ return settings.get(); }
   }
-  auto settings = std::make_shared<NodeSettings>();
+  auto settings = std::make_unique<NodeSettings>();
   settings->supervisor = supervisor;
+  settings->eventFormula = eventFormula_;
   settings->mirrorEdges.reserve(inputCount_);
   for( size_t index = 0; index < inputCount_; ++index ){ settings->mirrorEdges.emplace_back(mirrorAt(index)); }
-  _entries_.emplace_back(settings);
-  return settings;
+  return _entries_.emplace_back(std::move(settings)).get();
 }
 
-void CompositeDial::bind(const std::function<const DialInterface*(int)>& findInterface_){
+const double* CompositeDial::getNodeEventValues(const NodeBinding& binding_) const{
+  if( binding_.settings->eventFormula == nullptr ){ return nullptr; }
+  return _eventValues_.data() + binding_.firstEventValue;
+}
+
+void CompositeDial::bind(const std::function<const DialInterface*(int)>& findInterface_, const Event* event_,
+                        const std::function<const DialCollection&(int)>& findCollection_){
+  _isBound_ = false;
+  _eventValues_.clear();
   _nodeBindings_.resize(_definition_->nodes.size());
+  if( event_ != nullptr ){
+    size_t eventValueCount{0};
+    for( const auto& node : _definition_->nodes ){
+      const auto& formula = findCollection_(node.collectionIndex).getEventFormulaDefinition();
+      if( formula != nullptr ){ eventValueCount += formula->eventVariables.size(); }
+    }
+    _eventValues_.reserve(eventValueCount);
+  }
   for( size_t index = 0; index < _definition_->nodes.size(); ++index ){
     const auto& node = _definition_->nodes[index];
     auto& binding = _nodeBindings_[index];
@@ -144,13 +162,22 @@ void CompositeDial::bind(const std::function<const DialInterface*(int)>& findInt
     if( const auto* composite = dynamic_cast<const CompositeDial*>(interface->getDialBaseRef());
         composite != nullptr and not composite->isBound() ){
       auto bound = std::make_shared<CompositeDial>(*composite);
-      bound->bind(findInterface_);
+      bound->bind(findInterface_, event_, findCollection_);
       binding.dial = std::move(bound);
     }
     else{ binding.dial = interface->getDial().dialPtr; }
     const auto parameterInputCount = std::count_if(node.inputs.begin(), node.inputs.end(),
         [](const Input& input_){ return input_.eventVariable.empty(); });
-    binding.settings = node.settingsCache->get(*interface, parameterInputCount, node.mirrorEdges);
+    std::shared_ptr<const EventFormula::Definition> eventFormula;
+    if( event_ != nullptr ){
+      const auto& collection = findCollection_(node.collectionIndex);
+      eventFormula = collection.getEventFormulaDefinition();
+      if( eventFormula != nullptr ){
+        binding.firstEventValue = _eventValues_.size();
+        EventFormula::appendEventValues(_eventValues_, *eventFormula, *event_, collection.getEventInputMirrorEdges());
+      }
+    }
+    binding.settings = node.settingsCache->get(*interface, parameterInputCount, node.mirrorEdges, eventFormula);
     const auto type = node.config->fetchValue<std::string>("dialType");
     const bool surface = dynamic_cast<const Bilinear*>(binding.dial.get()) != nullptr
                          or dynamic_cast<const Bicubic*>(binding.dial.get()) != nullptr;
@@ -205,7 +232,10 @@ double CompositeDial::evalResponse(const DialInputBuffer& input_) const {
   for( int index : _definition_->evaluationOrder ){
     const auto& node = _definition_->nodes[index];
     const auto& binding = _nodeBindings_[index];
-    const auto buffer = makeNodeInputs(node, binding, input_, responses);
+    auto buffer = makeNodeInputs(node, binding, input_, responses);
+    if( const auto& formula = binding.settings->eventFormula ){
+      buffer = EventFormula::bindInputs(*formula, getNodeEventValues(binding), buffer);
+    }
     responses[index] = binding.settings->supervisor.process(binding.dial->evalResponse(buffer));
   }
   return responses[_outputIndex_];
@@ -248,6 +278,9 @@ std::vector<double> CompositeDial::evalGradients(const DialInputBuffer& input_) 
     const auto& node = _definition_->nodes[index];
     const auto& binding = _nodeBindings_[index];
     inputs[index] = makeNodeInputs(node, binding, input_, responses, &mirrorGradients[index]);
+    if( const auto& formula = binding.settings->eventFormula ){
+      inputs[index] = EventFormula::bindInputs(*formula, getNodeEventValues(binding), inputs[index]);
+    }
     const double raw = binding.dial->evalResponse(inputs[index]);
     responses[index] = binding.settings->supervisor.process(raw);
     supervisorGradients[index] = binding.settings->supervisor.evalDerivative(raw);
@@ -260,7 +293,14 @@ std::vector<double> CompositeDial::evalGradients(const DialInputBuffer& input_) 
     if( supervisorGradients[index] == 0. or adjoints[index] == 0. ){ continue; }
     const auto& node = _definition_->nodes[index];
     const auto& binding = _nodeBindings_[index];
-    const auto local = binding.dial->evalGradients(inputs[index]);
+    std::vector<double> local;
+    if( const auto& formula = binding.settings->eventFormula ){
+      local.resize(mirrorGradients[index].size());
+      for( size_t i = 0; i < local.size(); ++i ){
+        local[i] = EventFormula::evalParameterGradient(*binding.dial, *formula, inputs[index], int(i));
+      }
+    }
+    else { local = binding.dial->evalGradients(inputs[index]); }
     LogThrowIf(local.size() != mirrorGradients[index].size(),
                "Composite node " << node.name << ": gradient size mismatch");
     size_t iParameter = 0;
