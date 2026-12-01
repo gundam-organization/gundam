@@ -1187,6 +1187,7 @@ void DataDispenser::preAllocateMemory(){
     << "Memory" << GenericToolbox::TablePrinter::NextLine;
 
     size_t nTotal{0};
+    size_t reservedBytes{0};
 
     _cache_.sampleIndexOffsetList.resize(_cache_.samplesToFillList.size());
     _cache_.sampleEventListPtrToFill.resize(_cache_.samplesToFillList.size());
@@ -1194,20 +1195,23 @@ void DataDispenser::preAllocateMemory(){
       _cache_.sampleEventListPtrToFill[iSample] = &_cache_.samplesToFillList[iSample]->getEventList();
       _cache_.sampleIndexOffsetList[iSample] = _cache_.sampleEventListPtrToFill[iSample]->size();
       _cache_.samplesToFillList[iSample]->reserveEventMemory(
-          _owner_->getDataSetIndex(), _cache_.sampleNbOfEvents[iSample], eventPlaceholder
+          _owner_->getDataSetIndex(), _cache_.sampleNbOfEvents[iSample], eventPlaceholder, true
       );
 
       nTotal += _cache_.sampleNbOfEvents[iSample];
+      const auto bytes = _cache_.sampleNbOfEvents[iSample] != 0
+          ? _cache_.sampleEventListPtrToFill[iSample]->back().getSize() * _cache_.sampleNbOfEvents[iSample] : 0;
+      reservedBytes += bytes;
 
       t << _cache_.samplesToFillList[iSample]->getName() << GenericToolbox::TablePrinter::NextColumn
       << _cache_.sampleNbOfEvents[iSample] << GenericToolbox::TablePrinter::NextColumn
-      << GenericToolbox::parseSizeUnits(static_cast<double>(eventPlaceholder.getSize() * _cache_.sampleNbOfEvents[iSample]))
+      << GenericToolbox::parseSizeUnits(static_cast<double>(bytes))
       << GenericToolbox::TablePrinter::NextLine;
     }
     t.addSeparatorLine();
     t << "Total" << GenericToolbox::TablePrinter::NextColumn
       << nTotal << GenericToolbox::TablePrinter::NextColumn
-      << GenericToolbox::parseSizeUnits(static_cast<double>(eventPlaceholder.getSize()) * nTotal)
+      << GenericToolbox::parseSizeUnits(static_cast<double>(reservedBytes))
       << GenericToolbox::TablePrinter::NextLine;
 
     t.printTable();

@@ -25,17 +25,33 @@ class VariableCollection{
    * */
 
 public:
+  class Columns;
   VariableCollection() = default;
+  VariableCollection(const VariableCollection& source_);
+  VariableCollection& operator=(const VariableCollection& source_);
+  VariableCollection(VariableCollection&&) noexcept = default;
+  VariableCollection& operator=(VariableCollection&&) noexcept = default;
 
   // setters
   void setVarNameList(const std::vector<std::string>& nameListPtr_);
 
   // const-getters
   [[nodiscard]] auto getNameListPtr() const{ return _nameListPtr_; }
-  [[nodiscard]] auto& getVarList() const{ return _varList_; }
+  // Reference-based access materializes the row. Propagation and output use
+  // indexed access to keep the columns resident.
+  [[nodiscard]] const std::vector<VariableHolder>& getVarList() const;
 
   // mutable-getters
-  auto& getVarList(){ return _varList_; }
+  std::vector<VariableHolder>& getVarList();
+
+  [[nodiscard]] std::shared_ptr<Columns> allocateColumns(size_t rows_) const;
+  void bindColumns(const std::vector<std::string>& names_, std::shared_ptr<Columns> columns_, size_t row_);
+  [[nodiscard]] double getDouble(size_t index_) const;
+  [[nodiscard]] GenericToolbox::AnyType getValue(size_t index_) const;
+  void setDouble(size_t index_, double value_);
+  void setValue(size_t index_, const GenericToolbox::AnyType& value_);
+  void writeValue(size_t index_, GenericToolbox::RawDataArray& destination_) const;
+  [[nodiscard]] size_t getStorageSize() const;
 
   // fetch
   [[nodiscard]] int findVarIndex( const std::string& leafName_, bool throwIfNotFound_ = true) const;
@@ -47,13 +63,16 @@ public:
   [[nodiscard]] int findBinIndex(const std::vector<Bin>& binList_) const;
 
   // printouts
-  [[nodiscard]] bool empty() const { return _varList_.empty(); }
+  [[nodiscard]] bool empty() const { return _columns_ == nullptr and _varList_.empty(); }
   [[nodiscard]] std::string getSummary() const;
   friend std::ostream& operator <<( std::ostream& o, const VariableCollection& this_ ){ o << this_.getSummary(); return o; }
 
 private:
-  std::vector<VariableHolder> _varList_{};
-  // keep only one list of name in memory -> shared_ptr is used to make sure it gets properly deleted
+  void materialize() const;
+  mutable std::vector<VariableHolder> _varList_{};
+  mutable std::shared_ptr<Columns> _columns_{};
+  size_t _row_{0};
+  // Variable names are shared with the owning SampleSet.
   const std::vector<std::string>* _nameListPtr_{nullptr};
 
 };
