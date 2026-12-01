@@ -123,7 +123,7 @@ GundamOutputManager::~GundamOutputManager(){
 void GundamOutputManager::close(){
   writeOutput([this]{
     if( _outFile_ != nullptr and _outFile_->IsOpen() and not _outFile_->IsZombie() ){
-      LogWarning << "Closing output file \"" << _outFile_->GetName() << "\"..." << std::endl;
+      LogNotice << "Closing output file \"" << _outFile_->GetName() << "\"..." << std::endl;
       closeOutputFile();
       LogInfo << "Output file closed." << std::endl;
     }
@@ -242,7 +242,7 @@ void GundamOutputManager::open(const std::string& filePath_, Mode mode_){
 }
 
 void GundamOutputManager::openOutputFile(const std::string& filePath_){
-  LogWarning << "Creating output file: \"" << filePath_ << "\"..." << std::endl;
+  LogNotice << "Creating output file: \"" << filePath_ << "\"..." << std::endl;
   GenericToolbox::mkdir( GenericToolbox::getFolderPath( filePath_ ) );
   _logTree_.reset();
   _logWriteFailed_ = false;

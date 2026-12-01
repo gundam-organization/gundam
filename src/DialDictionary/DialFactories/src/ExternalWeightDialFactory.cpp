@@ -275,7 +275,7 @@ void ExternalWeightPythonWorker::initializeImpl() {
              << "\" / " << std::strerror(errno));
 
   if( not _initScript_.empty() ){
-    LogWarning << "ExternalWeight initScript is currently ignored by the shared-memory worker. "
+    LogNotice << "ExternalWeight initScript is currently ignored by the shared-memory worker. "
                << "Put initialization logic in the worker initialize command handler instead." << std::endl;
   }
 

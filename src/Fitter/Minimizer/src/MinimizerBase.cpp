@@ -313,9 +313,9 @@ void MinimizerBase::setParameterValidity(const std::string& validity) {
   if (validity.empty()) return;
   _likelihoodValidity_ = validity;
   if (not _checkParameterValidity_) {
-    LogWarning << "Parameter validity requirement set, but not checked."
+    LogNotice << "Parameter validity requirement set, but not checked."
                << std::endl;
-    LogWarning << "Add 'checkParameterValidity: true' to check validity"
+    LogNotice << "Add 'checkParameterValidity: true' to check validity"
                << std::endl;
   }
   for( auto* par : _minimizerParameterPtrList_ ){

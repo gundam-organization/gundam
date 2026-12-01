@@ -192,12 +192,12 @@ DialBase* KrigedDialFactory::makeDial(const Event& event) {
             sum += _weightCache_[i];
         }
         if (std::abs(sum-_weightNormalization_) > 1E-6*_weightNormalization_) {
-            LogWarning << "Denormalized Kriging dial -- "
+            LogNotice << "Denormalized Kriging dial -- "
                        << " sum: " << sum
                        << " Normalization: " << _weightNormalization_
                        << " Difference: " << std::abs(sum-_weightNormalization_)
                        << std::endl;
-            LogWarning << "Denormalized Event Summary: " << event << std::endl;
+            LogNotice << "Denormalized Event Summary: " << event << std::endl;
         }
     }
 

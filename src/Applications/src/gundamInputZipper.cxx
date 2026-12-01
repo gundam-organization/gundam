@@ -93,7 +93,7 @@ int main(int argc, char** argv) {
 
         if( clParser.isOptionTriggered("maxFileSizeInMb") ){
           if( fSize/1E6 > clParser.getOptionVal<double>("maxFileSizeInMb") ){
-            LogAlert << "File too big wrt the threshold ( "
+            LogWarning << "File too big wrt the threshold ( "
             << clParser.getOptionVal<double>("maxFileSizeInMb")
             << " MB ). Skipping the copy." << std::endl;
             return;

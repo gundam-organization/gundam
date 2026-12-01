@@ -137,12 +137,12 @@ void FitterEngine::initializeImpl(){
 
   if( GundamGlobals::isLightOutputMode() ){
     // TODO: this check should be more universal
-    LogWarning << "Light mode enabled, wiping plot gen config..." << std::endl;
+    LogNotice << "Light mode enabled, wiping plot gen config..." << std::endl;
     getLikelihoodInterface().getPlotGenerator().configure(ConfigReader());
   }
 
   if( _disableParLimits_ ) {
-    LogWarning << "Disabling parameter limits..." << std::endl;
+    LogNotice << "Disabling parameter limits..." << std::endl;
     for( auto& parSet : getLikelihoodInterface().getModelPropagator().getParametersManager().getParameterSetsList() ){
       parSet.setGlobalParRange({std::nan("unset"), std::nan("unset")});
       parSet.setEigenParRange({std::nan("unset"), std::nan("unset")});
@@ -164,7 +164,7 @@ void FitterEngine::initializeImpl(){
 
   // This moves the parameters
   if( _enablePca_ ) {
-    LogAlert << "PCA is enabled. Polling parameters..." << std::endl;
+    LogWarning << "PCA is enabled. Polling parameters..." << std::endl;
     this->runPcaCheck();
   }
 
@@ -388,17 +388,17 @@ void FitterEngine::fit(){
   });
 
   if( _throwMcBeforeFit_ ){
-    LogAlert << "Throwing correlated parameters of MC away from their prior..." << std::endl;
-    LogAlert << "Throw gain form MC push set to: " << _throwGain_ << std::endl;
+    LogWarning << "Throwing correlated parameters of MC away from their prior..." << std::endl;
+    LogWarning << "Throw gain form MC push set to: " << _throwGain_ << std::endl;
     for( auto& parSet : getLikelihoodInterface().getModelPropagator().getParametersManager().getParameterSetsList() ){
       if(not parSet.isEnabled()) continue;
       if( not parSet.isEnabledThrowToyParameters() ){
-        LogWarning << "\"" << parSet.getName() << "\" has marked disabled throwMcBeforeFit: skipping." << std::endl;
+        LogNotice << "\"" << parSet.getName() << "\" has marked disabled throwMcBeforeFit: skipping." << std::endl;
         continue;
       }
       if( not parSet.getCustomParThrow().empty() ){
 
-        LogAlert << "Using custom mc parameter push for " << parSet.getName() << std::endl;
+        LogWarning << "Using custom mc parameter push for " << parSet.getName() << std::endl;
 
         for(auto& entry : parSet.getConfig().fetchValue("customFitParThrow", std::vector<JsonType>())){
 
@@ -410,7 +410,7 @@ void FitterEngine::fit(){
               + ParameterSet::toRealParRange(1., parList[parIndex])
                 * GenericToolbox::Json::fetchValue<double>(entry, "nbSigmaAway");
 
-          LogAlert << "Pushing #" << parIndex << " to " << pushVal << std::endl;
+          LogWarning << "Pushing #" << parIndex << " to " << pushVal << std::endl;
           parList[parIndex].setParameterValue( pushVal );
 
           if( parSet.isEnableEigenDecomp() ){
@@ -421,7 +421,7 @@ void FitterEngine::fit(){
         continue;
       }
       else{
-        LogAlert << "Throwing correlated parameters for " << parSet.getName() << std::endl;
+        LogWarning << "Throwing correlated parameters for " << parSet.getName() << std::endl;
         parSet.throwParameters(true, _throwGain_);
       }
     } // parSet
@@ -441,9 +441,9 @@ void FitterEngine::fit(){
 
   // Leaving now?
   if( _isDryRun_ ){
-    LogAlertIf(_minimizer_->isCheckFlatDirectionsBeforeMinimizeEnabled() and _minimizer_->checkFlatDirections() > 0)
+    LogWarningIf(_minimizer_->isCheckFlatDirectionsBeforeMinimizeEnabled() and _minimizer_->checkFlatDirections() > 0)
     << "Flat LLH directions were detected at the current point. Fit might fail." << std::endl;
-    LogAlert << "Dry run requested. Leaving before the minimization." << std::endl;
+    LogWarning << "Dry run requested. Leaving before the minimization." << std::endl;
     return;
   }
 
@@ -547,7 +547,7 @@ void FitterEngine::runPcaCheck(){
 
   this->evaluateLikelihood();
 
-  LogAlert << "Using PCA method: " << _pcaMethod_.toString() << " / threshold = " << _pcaThreshold_ << std::endl;
+  LogWarning << "Using PCA method: " << _pcaMethod_.toString() << " / threshold = " << _pcaThreshold_ << std::endl;
 
   double baseLlh = getLikelihoodInterface().getLastLikelihood();
   double baseLlhStat = getLikelihoodInterface().getLastStatLikelihood();
@@ -568,7 +568,7 @@ void FitterEngine::runPcaCheck(){
       continue;
     }
     else{
-      LogAlert << "Performing PCA on " << parSet.getName() << "..." << std::endl;
+      LogWarning << "Performing PCA on " << parSet.getName() << "..." << std::endl;
     }
 
     bool fixNextEigenPars{false};
@@ -588,7 +588,7 @@ void FitterEngine::runPcaCheck(){
         std::string red;
         std::string rst;
 #endif
-        LogAlert << red << ssPrint.str() << " -> FIXED" << rst << std::endl;
+        LogWarning << red << ssPrint.str() << " -> FIXED" << rst << std::endl;
         continue;
       }
 
@@ -635,7 +635,7 @@ void FitterEngine::runPcaCheck(){
         }
 
         LogInfo.moveTerminalCursorBack(1); // clear the old line
-        LogAlert << color << ssPrint.str() << rst << std::endl;
+        LogWarning << color << ssPrint.str() << rst << std::endl;
 
         if( fixParPca ){
           par.setIsPenaltyDisabled(true); // ignored in the Chi2 computation of the parSet
@@ -707,7 +707,7 @@ void FitterEngine::rescaleParametersStepSize(){
   this->evaluateLikelihood();
 }
 bool FitterEngine::checkNumericalAccuracy(){
-  LogAlert << __METHOD_NAME__ << std::endl;
+  LogWarning << __METHOD_NAME__ << std::endl;
   int nTest{100}; int nThrows{10}; double gain{20};
   std::vector<std::vector<std::vector<double>>> throws(nThrows); // saved throws [throw][parSet][par]
   std::vector<double> responses(nThrows, std::nan("unset"));
@@ -715,7 +715,7 @@ bool FitterEngine::checkNumericalAccuracy(){
 
   bool accurate = true;
 
-  LogAlert << "Throwing..." << std::endl;
+  LogWarning << "Throwing..." << std::endl;
   for(auto& throwEntry : throws ){
     for( auto& parSet : getLikelihoodInterface().getModelPropagator().getParametersManager().getParameterSetsList() ){
       if(not parSet.isEnabled()) continue;
@@ -729,7 +729,7 @@ bool FitterEngine::checkNumericalAccuracy(){
     }
   }
 
-  LogAlert << "Testing..." << std::endl;
+  LogWarning << "Testing..." << std::endl;
   for( int iTest = 0 ; iTest < nTest ; iTest++ ){
     GenericToolbox::displayProgressBar(iTest, nTest, "Testing computational accuracy...");
     for( size_t iThrow = 0 ; iThrow < throws.size() ; iThrow++ ){
@@ -762,7 +762,7 @@ bool FitterEngine::checkNumericalAccuracy(){
     }
     LogDebug << GenericToolbox::toString(responses) << std::endl;
   }
-  if (accurate) LogAlert  << "Numeric accuracy test passed" << std::endl;
+  if (accurate) LogWarning  << "Numeric accuracy test passed" << std::endl;
 
   return accurate;
 }

@@ -87,7 +87,7 @@ namespace JointProbability{
 
     // Place a hard limit on the fractional error to prevent numeric issues.
     if( fractionalErrorLimit > 1.0E+152 ){
-      LogAlert << "Placing a hard limit on the fractional error to prevent numeric issues." << std::endl;
+      LogWarning << "Placing a hard limit on the fractional error to prevent numeric issues." << std::endl;
       fractionalErrorLimit = 1.0E+152;
     }
 
@@ -166,7 +166,7 @@ namespace JointProbability{
     // Add the (broken) expected value threshold that we saw in the old
     // likelihood. This is here to help understand the old behavior.
     if (predVal <= expectedValueMinimum) {
-      LogAlert << "Use incorrect expectation behavior --"
+      LogWarning << "Use incorrect expectation behavior --"
                << " predVal: " << predVal
                << " dataVal: " << dataVal
                << std::endl;
@@ -348,7 +348,7 @@ namespace JointProbability{
     return chisq;
   }
   void BarlowBeestonBanff2022::createNominalMc(const Sample& modelSample_) const {
-    LogWarning << "Creating nominal MC histogram for sample \"" << modelSample_.getName() << "\"" << std::endl;
+    LogNotice << "Creating nominal MC histogram for sample \"" << modelSample_.getName() << "\"" << std::endl;
     auto& nomHistErr = nomMcUncertList[&modelSample_];
     nomHistErr.reserve( modelSample_.getHistogram().getNbBins() );
     for( auto [binContent, binContext] : modelSample_.getHistogram().loop() ){

@@ -297,7 +297,7 @@ bool Cache::Manager::Build(SampleSet& sampleSet,
                 config.krigs[krigDial->getTable()] = 0;
             }
             else if (dialType.find("ExternalWeight") == 0 or dialType == "Composite" or dialType == "EventFormula") {
-                LogWarning << dialType << " dials are not supported by Cache::Manager yet. "
+                LogNotice << dialType << " dials are not supported by Cache::Manager yet. "
                            << "Disabling Cache::Manager for this run." << std::endl;
                 SetIsEnabled(false);
                 return false;
@@ -460,7 +460,7 @@ bool Cache::Manager::Build(SampleSet& sampleSet,
     // In case the cache isn't allocated (usually because it's turned off on
     // the command line), but this is a safety check.
     if (!Cache::Manager::Get()) {
-        LogWarning << "Cache will not be used"
+        LogNotice << "Cache will not be used"
                    << std::endl;
         return false;
     }
@@ -794,10 +794,10 @@ std::future<bool> Cache::Manager::Fill(SampleSet& samples,
     cache->GetHistogramsCache().Invalidate();
     for (auto& par : fParameters.ParameterMap ) {
         if (not par.first->isEnabled()) {
-            LogWarning << "WARNING: Disabled parameter: "
+            LogNotice << "WARNING: Disabled parameter: "
                        << par.first->getFullTitle()
                        << std::endl;
-            LogWarning << "WARNING: Cache::Manager will not be used"
+            LogNotice << "WARNING: Cache::Manager will not be used"
                        << std::endl;
             return  std::future<bool>();
         }

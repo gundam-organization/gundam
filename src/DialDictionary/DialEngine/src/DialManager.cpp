@@ -60,7 +60,7 @@ void DialManager::configureImpl(){
     for( auto& parameter : set.getParameterList() ){
       if( not parameter.isEnabled() or not parameter.getDialDefinitionsList().empty()
           or referencedParameters.count({int(iSet), parameter.getParameterIndex()}) ){ continue; }
-      LogAlert << "Disabling \"" << parameter.getFullTitle() << "\": no dial definition." << std::endl;
+      LogWarning << "Disabling \"" << parameter.getFullTitle() << "\": no dial definition." << std::endl;
       parameter.setIsEnabled(false);
     }
   }

@@ -23,11 +23,11 @@ int main(int argc, char** argv){
   w.runJob("test");
   w.removeJob("test");
 
-  LogWarning << "NEXT" << std::endl;
+  LogNotice << "NEXT" << std::endl;
 
   int nRound{100};
   while(nRound-- > 0){
-    LogWarning << GET_VAR_NAME_VALUE(nRound) << std::endl;
+    LogNotice << GET_VAR_NAME_VALUE(nRound) << std::endl;
     w.addJob("test", [](int iThread_){ LogTrace << GET_VAR_NAME_VALUE(iThread_) << std::endl; });
     w.runJob("test");
     w.removeJob("test");
@@ -44,7 +44,7 @@ int main(int argc, char** argv){
 //      std::unique_lock<std::mutex> lock(m);
 //      v.wait(lock, [&](){ return signal; });
 //      lock.unlock();
-//      LogWarning << "UNLOCKED " << GET_VAR_NAME_VALUE(iThread) << std::endl;
+//      LogNotice << "UNLOCKED " << GET_VAR_NAME_VALUE(iThread) << std::endl;
 //      std::this_thread::sleep_for(std::chrono::milliseconds(500));
 //    };
 //    workers.emplace_back(std::async( std::launch::async, workerFct ));

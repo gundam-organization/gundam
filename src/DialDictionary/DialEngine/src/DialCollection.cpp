@@ -178,7 +178,7 @@ void DialCollection::configureImpl() {
   if     ( initializeNormDialsWithParBinning() ){}
   else if( initializeDialsWithDefinition() ){}
   else {
-    LogAlert << std::endl << "No valid definition for DialCollection. Disabling." << std::endl;
+    LogWarning << std::endl << "No valid definition for DialCollection. Disabling." << std::endl;
     _isEnabled_ = false;
   }
 
@@ -627,7 +627,7 @@ void DialCollection::readResponseSupervisorConfig(const ConfigReader& config_){
   for( const auto& entry : {std::make_pair("minDialResponse", "min"),
                            std::make_pair("maxDialResponse", "max")} ){
     if( not config_.hasField(entry.first) ){ continue; }
-    LogWarning << config_.getParentPath() << ": key \"" << config_.getConfigEntry(entry.first).first
+    LogNotice << config_.getParentPath() << ": key \"" << config_.getConfigEntry(entry.first).first
                << "\" is deprecated. Use \"dialResponseLimits\" with \"" << entry.second << "\" instead. "
                << "Existing configurations remain supported." << std::endl;
   }
@@ -1244,7 +1244,7 @@ bool DialCollection::initializeBinnedDials(const ConfigReader& dialsDefinition) 
     }
 
       if( not excludedBins.empty() ){
-      LogWarning << "Removing " << excludedBins.size() << " null dials out of " << nBins << " / " << 100*double(excludedBins.size())/double(nBins) << "%... (--debug for more info)" << std::endl;
+      LogNotice << "Removing " << excludedBins.size() << " null dials out of " << nBins << " / " << 100*double(excludedBins.size())/double(nBins) << "%... (--debug for more info)" << std::endl;
       for( int iBin = nBins ; iBin >= 0 ; iBin-- ){
         if( GenericToolbox::doesElementIsInVector(iBin, excludedBins) ){
           _dialBinSet_.getBinList().erase(_dialBinSet_.getBinList().begin() + iBin);
@@ -1264,7 +1264,7 @@ bool DialCollection::initializeBinnedDials(const ConfigReader& dialsDefinition) 
       // Preserve the historical choice based on dialType.
       if( _dialType_ == DialType::Spline ){ branchName = "Spline"; }
       if( _dialType_ == DialType::Graph ){ branchName = "Graph"; }
-      LogWarning << "Implicit binned dial branch selection is deprecated for " << getTitle()
+      LogNotice << "Implicit binned dial branch selection is deprecated for " << getTitle()
                  << ". Set dialsBranch explicitly (legacy branch: " << branchName
                  << "), or use file:tree:branch in binnedDialsPath." << std::endl;
     }
