@@ -80,6 +80,7 @@ public:
 
   // print
   void printConfiguration() const;
+  void warnPrefitParametersAtLimits() const;
 
 private:
   // config
