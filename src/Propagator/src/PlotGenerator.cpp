@@ -422,11 +422,14 @@ void PlotGenerator::generateCanvas(const std::vector<HistHolder> &histHolderList
           // Stacking histograms
           TH1D *histPileBuffer = nullptr;
           for (auto &hist : mcSampleHistList) {
-            mcSampleHistAccumulatorList.emplace_back((TH1D *) hist->Clone()); // inheriting cosmetics as well
+            auto* stackedHist = static_cast<TH1D*>(hist->Clone());
+            stackedHist->SetDirectory(nullptr);
+            stackedHist->SetBit(TObject::kCanDelete); // The pad owns the drawn clone.
             if (histPileBuffer != nullptr) {
-              mcSampleHistAccumulatorList.back()->Add(histPileBuffer);
+              stackedHist->Add(histPileBuffer);
             }
-            histPileBuffer = mcSampleHistAccumulatorList.back();
+            mcSampleHistAccumulatorList.emplace_back(stackedHist);
+            histPileBuffer = stackedHist;
           }
 
           // Draw the stack
