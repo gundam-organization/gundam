@@ -479,7 +479,7 @@ void RootMinimizer::minimize(){
 
       for( auto& par : parSet.getParameterList() ){
         if( not par.isEnabled() ){ continue; }
-        leavesDict.emplace_back(GenericToolbox::replaceSubstringInString(par.getTitle(), " ", "_") + "/D");
+        leavesDict.emplace_back(GenericToolbox::generateCleanBranchName(par.getTitle()) + "/D");
         parameterSetArrList[iParSet].writeRawData(par.getParameterValue());
       }
 
@@ -983,10 +983,11 @@ void RootMinimizer::writePostFitData( TDirectory* saveDir_) {
       hessianMatrix *= (*diagonalMatrixInv);
       hessianMatrix *= invEigVectors;
 
-      TH2D* postfitHessianTH2D = GenericToolbox::convertTMatrixDtoTH2D(&hessianMatrix);
-      applyBinLabels(postfitHessianTH2D);
       if( not GundamGlobals::isLightOutputMode() ){
-        GenericToolbox::writeInTFileWithObjTypeExt(outDir_, postfitHessianTH2D, "postfitHessianReconstructed");
+        auto postfitHessianTH2D = std::unique_ptr<TH2D>(GenericToolbox::convertTMatrixDtoTH2D(&hessianMatrix));
+        postfitHessianTH2D->SetDirectory(nullptr);
+        applyBinLabels(postfitHessianTH2D.get());
+        GenericToolbox::writeInTFileWithObjTypeExt(outDir_, postfitHessianTH2D.get(), "postfitHessianReconstructed");
       }
 
       if( _generatedPostFitEigenBreakdown_ ){
@@ -1241,14 +1242,17 @@ void RootMinimizer::writePostFitData( TDirectory* saveDir_) {
         iStrip++;
       }
 
-      TH2D* postfitCovarianceOriginalTH2D = GenericToolbox::convertTMatrixDtoTH2D(originalCovMatrix.get());
-      applyBinLabelsOrig(postfitCovarianceOriginalTH2D, parameterNonFixedLabels);
-      GenericToolbox::writeInTFileWithObjTypeExt(outDir_, postfitCovarianceOriginalTH2D, "postfitCovarianceOriginal");
+      auto postfitCovarianceOriginalTH2D = std::unique_ptr<TH2D>(GenericToolbox::convertTMatrixDtoTH2D(originalCovMatrix.get()));
+      postfitCovarianceOriginalTH2D->SetDirectory(nullptr);
+      applyBinLabelsOrig(postfitCovarianceOriginalTH2D.get(), parameterNonFixedLabels);
+      GenericToolbox::writeInTFileWithObjTypeExt(outDir_, postfitCovarianceOriginalTH2D.get(), "postfitCovarianceOriginal");
 
-      TH2D* postfitCorrelationOriginalTH2D = GenericToolbox::convertTMatrixDtoTH2D(GenericToolbox::convertToCorrelationMatrix(originalCovMatrix.get()));
-      applyBinLabelsOrig(postfitCorrelationOriginalTH2D, parameterNonFixedLabels);
+      auto postfitCorrelationOriginal = std::unique_ptr<TMatrixD>(GenericToolbox::convertToCorrelationMatrix(originalCovMatrix.get()));
+      auto postfitCorrelationOriginalTH2D = std::unique_ptr<TH2D>(GenericToolbox::convertTMatrixDtoTH2D(postfitCorrelationOriginal.get()));
+      postfitCorrelationOriginalTH2D->SetDirectory(nullptr);
+      applyBinLabelsOrig(postfitCorrelationOriginalTH2D.get(), parameterNonFixedLabels);
       postfitCorrelationOriginalTH2D->GetZaxis()->SetRangeUser(-1,1);
-      GenericToolbox::writeInTFileWithObjTypeExt(outDir_, postfitCorrelationOriginalTH2D, "postfitCorrelationOriginal");
+      GenericToolbox::writeInTFileWithObjTypeExt(outDir_, postfitCorrelationOriginalTH2D.get(), "postfitCorrelationOriginal");
     }
 
   };
@@ -1277,11 +1281,12 @@ void RootMinimizer::writePostFitData( TDirectory* saveDir_) {
 
   auto savePostFitObjFct =
       [&](const ParameterSet& parSet_, const std::vector<Parameter>& parList_, TMatrixD* covMatrix_, TDirectory* saveSubdir_){
-        GenericToolbox::mkdirTFile(saveSubdir_, "matrices")->cd(); // prevent ROOT to delete other hists with the same name...
-
-        auto* covMatrixTH2D = GenericToolbox::convertTMatrixDtoTH2D((TMatrixD*) covMatrix_, Form("Covariance_%s", parSet_.getName().c_str()));
-        auto* corMatrix = GenericToolbox::convertToCorrelationMatrix((TMatrixD*) covMatrix_);
-        auto* corMatrixTH2D = GenericToolbox::convertTMatrixDtoTH2D(corMatrix, Form("Correlation_%s", parSet_.getName().c_str()));
+        auto* matrixDir = GenericToolbox::mkdirTFile(saveSubdir_, "matrices");
+        auto covMatrixTH2D = std::unique_ptr<TH2D>(GenericToolbox::convertTMatrixDtoTH2D(covMatrix_, Form("Covariance_%s", parSet_.getName().c_str())));
+        covMatrixTH2D->SetDirectory(nullptr);
+        auto corMatrix = std::unique_ptr<TMatrixD>(GenericToolbox::convertToCorrelationMatrix(covMatrix_));
+        auto corMatrixTH2D = std::unique_ptr<TH2D>(GenericToolbox::convertTMatrixDtoTH2D(corMatrix.get(), Form("Correlation_%s", parSet_.getName().c_str())));
+        corMatrixTH2D->SetDirectory(nullptr);
 
         size_t maxLabelLength{0};
         for( const auto& par : parList_ ){
@@ -1305,7 +1310,7 @@ void RootMinimizer::writePostFitData( TDirectory* saveDir_) {
         corMatrixTH2D->SetTitle(Form("Post-fit correlation matrix for %s", parSet_.getName().c_str()));
         corMatrixTH2D->Draw("COLZ");
 
-        GenericToolbox::fixTH2display(corMatrixTH2D);
+        GenericToolbox::fixTH2display(corMatrixTH2D.get());
         auto* pal = (TPaletteAxis*) corMatrixTH2D->GetListOfFunctions()->FindObject("palette");
         // TPaletteAxis* pal = (TPaletteAxis*) histogram_->GetListOfFunctions()->At(0);
         if(pal != nullptr){
@@ -1318,14 +1323,13 @@ void RootMinimizer::writePostFitData( TDirectory* saveDir_) {
 
         corMatrixTH2D->Draw("COLZ");
 
-        GenericToolbox::writeInTFileWithObjTypeExt(GenericToolbox::mkdirTFile(saveSubdir_, "matrices"), covMatrix_, "Covariance");
-        GenericToolbox::writeInTFileWithObjTypeExt(GenericToolbox::mkdirTFile(saveSubdir_, "matrices"), covMatrixTH2D, "Covariance");
-        GenericToolbox::writeInTFileWithObjTypeExt(GenericToolbox::mkdirTFile(saveSubdir_, "matrices"), corMatrix, "Correlation");
-        GenericToolbox::writeInTFileWithObjTypeExt(GenericToolbox::mkdirTFile(saveSubdir_, "matrices"), corMatrixTH2D, "Correlation");
-        GenericToolbox::writeInTFileWithObjTypeExt(GenericToolbox::mkdirTFile(saveSubdir_, "matrices"), corMatrix, "Correlation");
+        GenericToolbox::writeInTFileWithObjTypeExt(matrixDir, covMatrix_, "Covariance");
+        GenericToolbox::writeInTFileWithObjTypeExt(matrixDir, covMatrixTH2D.get(), "Covariance");
+        GenericToolbox::writeInTFileWithObjTypeExt(matrixDir, corMatrix.get(), "Correlation");
+        GenericToolbox::writeInTFileWithObjTypeExt(matrixDir, corMatrixTH2D.get(), "Correlation");
 
         GenericToolbox::cleanupForDisplay(corMatrixCanvas.get());
-        RootUtils::writeCanvas(GenericToolbox::mkdirTFile(saveSubdir_, "matrices"), corMatrixCanvas.get(), "Correlation");
+        RootUtils::writeCanvas(matrixDir, corMatrixCanvas.get(), "Correlation");
 
         // Table printout
         GenericToolbox::TablePrinter t;
