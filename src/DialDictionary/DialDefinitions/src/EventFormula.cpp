@@ -18,9 +18,10 @@ EventFormula::EventFormula(const DialBase* formula_, std::shared_ptr<const Defin
   _eventValues_.reserve(_definition_->eventVariables.size());
   for( const auto& name : _definition_->eventVariables ){
     const auto& variables = event_.getVariables();
-    LogThrowIf(variables.findVarIndex(name, false) < 0,
+    const auto index = variables.findVarIndex(name, false);
+    LogThrowIf(index < 0,
                "EventFormula: missing eventVariable \"" << name << "\" on event " << event_);
-    double value = variables.fetchVariable(name).getVarAsDouble();
+    double value = variables.getDouble(index);
     if( not std::isnan(mirrorEdges_.minValue) ){
       value = std::abs(std::fmod(value - mirrorEdges_.minValue, 2 * mirrorEdges_.range));
       if( value > mirrorEdges_.range ){ value = 2 * mirrorEdges_.range - value; }
