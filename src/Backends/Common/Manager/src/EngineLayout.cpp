@@ -2,6 +2,7 @@
 #include "BinningGeometryBuilder.h"
 #include "EventCacheProgress.h"
 #include "FormulaCompiler.h"
+#include "NativeDialProgramModel.h"
 
 #include "Bilinear.h"
 #include "Bicubic.h"
@@ -115,10 +116,16 @@ namespace {
   };
 
   bool compileFormula(Backends::PropagationView& model_, Backends::BackendDialDescriptor& dial_,
-                      const DialBase* base_, FormulaProgramMap& programs_, const std::string& path_) {
+                      const DialBase* base_, FormulaProgramMap& programs_, const std::string& path_,
+                      const EventFormula::Definition* definition_ = nullptr,
+                      const double* eventValues_ = nullptr) {
     const auto* eventFormula = dynamic_cast<const EventFormula*>(base_);
     const auto* formula = dynamic_cast<const RootFormula*>(eventFormula == nullptr ? base_ : eventFormula->getFormula());
     if( formula == nullptr ){ return false; }
+    if( eventFormula != nullptr ){
+      definition_ = &eventFormula->getDefinition();
+      eventValues_ = eventFormula->getEventValues().data();
+    }
     dial_.type = Backends::BackendDialType::Formula;
     const auto inserted = programs_.emplace(formula, model_.formulaPrograms.size());
     if( inserted.second ){
@@ -139,11 +146,11 @@ namespace {
     dial_.formulaProgramIndex = inserted.first->second;
     dial_.firstFormulaInput = model_.formulaInputs.size();
     for( int i = 0; i < formula->getInputCount(); ++i ){
-      if( eventFormula == nullptr ){ model_.formulaInputs.push_back({i, 0.}); }
+      if( definition_ == nullptr ){ model_.formulaInputs.push_back({i, 0.}); }
       else{
-        const auto& source = eventFormula->getDefinition().inputs.at(i);
+        const auto& source = definition_->inputs.at(i);
         model_.formulaInputs.push_back({source.parameterIndex,
-            source.eventIndex < 0 ? 0. : eventFormula->getEventValues().at(source.eventIndex)});
+            source.eventIndex < 0 ? 0. : eventValues_[source.eventIndex]});
       }
     }
     return true;
@@ -188,10 +195,10 @@ namespace {
         LogThrowIf(binding.dial == nullptr, "Missing composite dial at " << path);
         std::vector<BackendDialInputDescriptor> inputs;
         for( const auto& input : node.inputs ){
-          // EventFormula already owns the loaded (and mirrored) event values.
-          // Its ordinary buffer contains only parameter/response inputs.
+          // Loaded event inputs have their own slots in the formula descriptor.
           if( not input.eventVariable.empty() ){
-            LogThrowIf(dynamic_cast<const EventFormula*>(binding.dial.get()) == nullptr,
+            LogThrowIf(binding.settings->eventFormula == nullptr
+                           and dynamic_cast<const EventFormula*>(binding.dial.get()) == nullptr,
                        "Missing bound event formula at " << path);
             continue;
           }
@@ -213,7 +220,8 @@ namespace {
         }
         const auto* base = binding.dial.get();
         const GenericToolbox::Range* bounds = nullptr;
-        if( not compileFormula(model_, dial, base, formulas_, path) ){
+        if( not compileFormula(model_, dial, base, formulas_, path, binding.settings->eventFormula.get(),
+                               graph_.getNodeEventValues(binding)) ){
           const auto leaf = classifyCompositeLeaf(base);
           if( not leaf ){
             throw std::runtime_error("Unsupported dial type in backend composite at " + path + ": " + base->getDialTypeName());
@@ -252,7 +260,8 @@ namespace {
     return model_.compositePrograms.size() - 1;
   }
 
-  void buildEngineView(Backends::EngineView& view_, Backends::EngineBindings& bindings_, LikelihoodInterface& likelihoodInterface_) {
+  void buildEngineView(Backends::EngineView& view_, Backends::EngineBindings& bindings_, LikelihoodInterface& likelihoodInterface_,
+                       Backends::NativeDialProgramModel* nativePrograms_) {
     auto& propagation = view_.propagation;
     auto& likelihood = view_.likelihood;
 
@@ -346,10 +355,19 @@ namespace {
     LogThrowIf(dialIndexMap.size() >= uncompiledDial, "Too many dials for EngineView indices.");
     propagation.dials.reserve(dialIndexMap.size());
     propagation.dialPayloads.reserve(sizes.payloads);
-    propagation.compositePrograms.reserve(sizes.compositePrograms);
-    propagation.compositeInstructions.reserve(sizes.compositeInstructions);
-    propagation.compositeInputs.reserve(sizes.compositeInputs);
-    propagation.formulaInputs.reserve(sizes.formulaInputs);
+    std::optional<Backends::NativeDialProgramBuilder> nativeBuilder;
+    if( nativePrograms_ != nullptr ){
+      *nativePrograms_ = {};
+      nativePrograms_->compositeInstances.reserve(sizes.compositePrograms);
+      nativePrograms_->compositeNodeData.reserve(sizes.compositeInstructions);
+      nativeBuilder.emplace(*nativePrograms_, propagation);
+    }
+    else{
+      propagation.compositePrograms.reserve(sizes.compositePrograms);
+      propagation.compositeInstructions.reserve(sizes.compositeInstructions);
+      propagation.compositeInputs.reserve(sizes.compositeInputs);
+      propagation.formulaInputs.reserve(sizes.formulaInputs);
+    }
     propagation.eventDialIndices.reserve(eventDialCount);
     // Dial collections share their input buffers. Keep each input sequence
     // once, including its parameter order and mirror settings.
@@ -520,6 +538,17 @@ namespace {
 
         dialRef.payloadSize = propagation.dialPayloads.size() - dialRef.payloadOffset;
         const auto dialIndex = std::uint32_t(propagation.dials.size());
+        if( nativeBuilder ){
+          if( dialRef.type == Backends::BackendDialType::Composite ){
+            dialRef.compositeProgram = nativePrograms_->compositeInstances.size();
+            nativeBuilder->addComposite(propagation.compositePrograms.front());
+            propagation.compositePrograms.clear();
+            propagation.compositeInstructions.clear();
+            propagation.compositeInputs.clear();
+          }
+          else{ nativeBuilder->addRoot(dialRef, dialIndex, dialIndexMap.size()); }
+          propagation.formulaInputs.clear();
+        }
         propagation.dials.emplace_back(dialRef);
         const bool externalGradient = dialRef.type == Backends::BackendDialType::ExternalWeight
             or Backends::isTableDial(dialRef.type);
@@ -561,7 +590,7 @@ namespace {
         bool isTarget = std::any_of(targets.begin(), targets.end(),
                                     [&](const auto& target_){ return target_.variableIndex == index; });
         bindings_.variables.push_back({cacheEntry.event, index, propagation.variableValues.size(), isTarget});
-        propagation.variableValues.emplace_back(variables.getVarList()[index].getVarAsDouble());
+        propagation.variableValues.emplace_back(variables.getDouble(index));
       }
       eventRef.firstVariableResponse = propagation.variableResponses.size();
       for( const auto& target : targets ){
@@ -587,6 +616,13 @@ namespace {
             << propagation.dialPayloads.size() * sizeof(double) / (1024. * 1024.) << " MiB of dial payloads ("
             << packProgress.elapsedSeconds() << " s)." << std::endl;
 
+    if( nativeBuilder ){
+      decltype(propagation.compositePrograms){}.swap(propagation.compositePrograms);
+      decltype(propagation.compositeInstructions){}.swap(propagation.compositeInstructions);
+      decltype(propagation.compositeInputs){}.swap(propagation.compositeInputs);
+      decltype(propagation.formulaPrograms){}.swap(propagation.formulaPrograms);
+      decltype(propagation.formulaInputs){}.swap(propagation.formulaInputs);
+    }
     propagation.parameterCount = parameterIndexMap.size();
     propagation.variableInputBufferCount = bindings_.variableInputBuffers.size();
 
@@ -641,8 +677,8 @@ void Backends::EngineLayout::clear() {
   bindings.clear();
 }
 
-void Backends::EngineLayout::build(LikelihoodInterface& likelihoodInterface_) {
+void Backends::EngineLayout::build(LikelihoodInterface& likelihoodInterface_, NativeDialProgramModel* nativePrograms_) {
   clear();
   bindings.build(likelihoodInterface_);
-  buildEngineView(view, bindings, likelihoodInterface_);
+  buildEngineView(view, bindings, likelihoodInterface_, nativePrograms_);
 }

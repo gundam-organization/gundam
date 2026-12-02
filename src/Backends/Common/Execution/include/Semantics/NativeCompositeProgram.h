@@ -54,9 +54,9 @@ namespace Backends {
   }
   // Three-node chains keep graph values and the fast formula intermediates in
   // scalar variables. No globally indexed graph/bytecode stack is touched.
-  template<typename Operations, typename Model>
+  template<typename Operations, typename Model, typename Root>
   GUNDAM_BACKEND_ALWAYS_INLINE GUNDAM_BACKEND_HOST_DEVICE
-  double evaluateNativeCompositeChain(const Model& model_, const BackendDialDescriptor& root_, const double* parameters_) {
+  double evaluateNativeCompositeChain(const Model& model_, const Root& root_, const double* parameters_) {
     const auto& program = Operations::program(model_, root_);
     const auto& first = model_.compositeInstructions[program.firstInstruction];
     const auto& second = model_.compositeInstructions[program.firstInstruction + 1];
@@ -89,9 +89,9 @@ namespace Backends {
     value = Operations::fastFormula(model_, third.dial, readThird);
     return Semantics::clampDialResponse(root_, Semantics::clampDialResponse(third.dial, value));
   }
-  template<typename Operations, typename Model>
+  template<typename Operations, typename Model, typename Root>
   GUNDAM_BACKEND_FORCE_INLINE GUNDAM_BACKEND_HOST_DEVICE
-  double evaluateNativeComposite(const Model& model_, const BackendDialDescriptor& root_,
+  double evaluateNativeComposite(const Model& model_, const Root& root_,
       const double* parameters_, double* scratch_, double* formulaScratch_) {
     if constexpr( Operations::packed ){
       if( Operations::program(model_, root_).isChain ){

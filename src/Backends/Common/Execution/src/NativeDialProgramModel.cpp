@@ -75,7 +75,10 @@ namespace {
     bool constant{false}, bound{false};
     double value{0.};
   };
-  struct Builder {
+}
+
+namespace Backends {
+  struct NativeDialProgramBuilder::Implementation {
     NativeDialProgramModel& out;
     const PropagationView& source;
     std::unordered_map<std::string, std::size_t> formulas, composites;
@@ -216,21 +219,37 @@ namespace {
   };
 }
 
+Backends::NativeDialProgramBuilder::NativeDialProgramBuilder(
+    NativeDialProgramModel& output_, const PropagationView& source_)
+    : _impl_(std::make_unique<Implementation>(Implementation{output_, source_})) {}
+
+Backends::NativeDialProgramBuilder::~NativeDialProgramBuilder() = default;
+
+void Backends::NativeDialProgramBuilder::addRoot(
+    const BackendDialDescriptor& dial_, std::size_t index_, std::size_t rootCount_) {
+  if( dial_.type != BackendDialType::Formula ){ return; }
+  auto& roots = _impl_->out.rootFormulaData;
+  if( roots.empty() ){ roots.resize(rootCount_); }
+  roots[index_] = _impl_->formula(dial_);
+}
+
+void Backends::NativeDialProgramBuilder::addComposite(const CompositeProgram& program_) {
+  _impl_->composite(program_);
+}
+
 void Backends::NativeDialProgramModel::build(const PropagationView& source_, const std::vector<BackendDialDescriptor>& roots_) {
   *this = NativeDialProgramModel{};
   dialInputs = source_.dialInputs.data(); payloads = source_.dialPayloads.data();
   if( source_.formulaPrograms.empty() and source_.compositePrograms.empty() ){ return; }
   for( const auto& program : source_.formulaPrograms ){ program.validate(); }
   validateCompositePrograms(source_);
-  Builder builder{*this, source_};
+  NativeDialProgramBuilder builder(*this, source_);
   for( std::size_t i = 0; i < roots_.size(); ++i ){
     const auto& dial = roots_[i];
     validateFormulaDial(source_, dial);
-    if( dial.type != BackendDialType::Formula ){ continue; }
-    if( rootFormulaData.empty() ){ rootFormulaData.resize(roots_.size()); }
-    rootFormulaData[i] = builder.formula(dial);
+    builder.addRoot(dial, i, roots_.size());
   }
   compositeInstances.reserve(source_.compositePrograms.size());
   compositeNodeData.reserve(source_.compositeInstructions.size());
-  for( const auto& program : source_.compositePrograms ){ builder.composite(program); }
+  for( const auto& program : source_.compositePrograms ){ builder.addComposite(program); }
 }

@@ -25,7 +25,9 @@ void Backends::CpuBackend::initializeBinning() {
 
 double Backends::CpuBackend::evalResponse(std::size_t dial_) const {
   return _isCachedDial_[dial_] ? _cachedDialResponses_[dial_]
-      : Semantics::evalDialResponse(_engineView_->propagation, _engineView_->propagation.dials[dial_], *_activeInputs_);
+      : withDials([&](const auto& dials_){
+        return Semantics::evalDialResponse(_engineView_->propagation, dials_[dial_], *_activeInputs_);
+      });
 }
 
 void Backends::CpuBackend::updateEventState(const PropagationInputs& inputs_) {

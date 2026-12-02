@@ -63,14 +63,17 @@ namespace Backends {
         return evaluateNativeFormulaPlan(model_.formulaPrograms[dial_.formulaProgramIndex].nativePlan, read_);
       }
       static constexpr bool packed = true;
-      static GUNDAM_BACKEND_ALWAYS_INLINE const NativeCompositeTemplate& program(const NativeDialProgramModel& model_, const BackendDialDescriptor& root_) {
+      template<typename Root>
+      static GUNDAM_BACKEND_ALWAYS_INLINE const NativeCompositeTemplate& program(const NativeDialProgramModel& model_, const Root& root_) {
         return model_.compositePrograms[model_.compositeInstances[root_.compositeProgram].programIndex];
       }
-      static GUNDAM_BACKEND_ALWAYS_INLINE std::size_t formulaOffset(const NativeDialProgramModel& model_, const BackendDialDescriptor& root_,
+      template<typename Root>
+      static GUNDAM_BACKEND_ALWAYS_INLINE std::size_t formulaOffset(const NativeDialProgramModel& model_, const Root& root_,
           std::size_t node_, const BackendDialDescriptor&) {
         return model_.compositeNodeData[model_.compositeInstances[root_.compositeProgram].firstNodeData + node_];
       }
-      static GUNDAM_BACKEND_ALWAYS_INLINE const double* payload(const NativeDialProgramModel& model_, const BackendDialDescriptor& root_,
+      template<typename Root>
+      static GUNDAM_BACKEND_ALWAYS_INLINE const double* payload(const NativeDialProgramModel& model_, const Root& root_,
           std::size_t node_, const BackendDialDescriptor& dial_) {
         return dial_.payloadSize ? model_.payloads + formulaOffset(model_, root_, node_, dial_) : nullptr;
       }
@@ -81,11 +84,13 @@ namespace Backends {
       }
     };
   }
-  inline double evaluatePackedComposite(const NativeDialProgramModel& model_, const BackendDialDescriptor& root_,
+  template<typename Root>
+  inline double evaluatePackedComposite(const NativeDialProgramModel& model_, const Root& root_,
       const double* parameters_, double* scratch_, double* formulaScratch_) {
     return evaluateNativeComposite<Detail::CpuPackedCompositeOperations>(model_, root_, parameters_, scratch_, formulaScratch_);
   }
-  inline double evaluatePackedFormula(const NativeDialProgramModel& model_, const BackendDialDescriptor& dial_,
+  template<typename Root>
+  inline double evaluatePackedFormula(const NativeDialProgramModel& model_, const Root& dial_,
       std::size_t index_, const double* parameters_, double* scratch_) {
     const auto data = model_.rootFormulaData[index_];
     const auto read = [&](std::size_t i_) {

@@ -291,6 +291,7 @@ TEST_F(RootMinimizerSimplex, CpuRebuildsReleasedDialProgramsForGradient) {
 
   manager.activate("CPU");
   EXPECT_EQ(manager.getEngineView().propagation.formulaInputs.capacity(), 0u);
+  EXPECT_EQ(manager.getEngineView().propagation.dials.capacity(), 0u);
   engine.evaluateLikelihood();
   EXPECT_NEAR(likelihood.getLastLikelihood(), expected, 1.e-10);
 
@@ -298,6 +299,7 @@ TEST_F(RootMinimizerSimplex, CpuRebuildsReleasedDialProgramsForGradient) {
   gradient.resetValue(&parameter);
   engine.evalGradient(gradient);
   EXPECT_GT(manager.getEngineView().propagation.formulaInputs.size(), 0u);
+  EXPECT_GT(manager.getEngineView().propagation.dials.size(), 0u);
   EXPECT_NEAR(gradient.getValue(&parameter), (upper - lower) / (2 * step), 1.e-7);
   EXPECT_NEAR(likelihood.getLastLikelihood(), expected, 1.e-10);
   const auto* backend = manager.getBackend();

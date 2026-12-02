@@ -1,4 +1,5 @@
 #include "BackendManager.h"
+#include "CpuBackend.h"
 
 #include "LikelihoodInterface.h"
 #include "JointProbabilityBase.h"
@@ -117,7 +118,7 @@ void Backends::BackendManager::materialize(OutputRequest outputRequest_) {
                  or state.contributions.size() != model.events.size(), "Backend event state size mismatch.");
       for( const auto& binding : bindings.variables ){
         if( binding.isDialTarget and _lastMaterializedVariableRevision_ != state.variableRevision ){
-          binding.event->getVariables().getVarList()[binding.variableIndex].set(state.variables.at(binding.valueIndex));
+          binding.event->getVariables().setDouble(binding.variableIndex, state.variables.at(binding.valueIndex));
         }
       }
       std::vector<bool> changedSamples(model.samples.size(), false);
@@ -304,13 +305,13 @@ void Backends::BackendManager::updateDataHistograms() {
   }
 }
 
-void Backends::BackendManager::buildEngineLayout() {
+void Backends::BackendManager::buildEngineLayout(NativeDialProgramModel* nativePrograms_) {
   _isGradientValidated_ = false;
   LogThrowIf(_likelihoodInterfacePtr_ == nullptr, "BackendManager requires a LikelihoodInterface before activation.");
   LogInfo << "Preparing backend model on CPU (events, dials, binning and likelihood)..." << std::endl;
   const auto start = std::chrono::steady_clock::now();
   auto layout = std::make_shared<EngineLayout>();
-  layout->build(*_likelihoodInterfacePtr_);
+  layout->build(*_likelihoodInterfacePtr_, nativePrograms_);
   LogThrowIf(layout->view.likelihood.samples.size() != _ignoredBinsAtPrior_.size(),
              "Cannot change the likelihood sample list after initialization.");
   for( std::size_t i = 0; i < _ignoredBinsAtPrior_.size(); ++i ){
@@ -400,9 +401,13 @@ void Backends::BackendManager::activateImpl(const std::string& name_, const Conf
   auto replacement = makeBackend(name_);
   replacement->configure(config);
   deactivateBackend();
-  buildEngineLayout(); // Rebuild from in-memory host state, including observable and binning changes.
+  auto* cpu = not prepareGradient_ ? dynamic_cast<CpuBackend*>(replacement.get()) : nullptr;
+  NativeDialProgramModel nativePrograms;
+  buildEngineLayout(cpu != nullptr ? &nativePrograms : nullptr);
   // Publish only after a successful build; failures release partially allocated buffers.
-  replacement->buildShared(std::shared_ptr<const EngineView>(_backendEngineLayout_, &_backendEngineLayout_->view));
+  auto view = std::shared_ptr<const EngineView>(_backendEngineLayout_, &_backendEngineLayout_->view);
+  if( cpu != nullptr ){ cpu->buildWithNativePrograms(std::move(view), std::move(nativePrograms)); }
+  else{ replacement->buildShared(std::move(view)); }
   const bool released = replacement->releaseHostDialDescriptors(_backendEngineLayout_->view, prepareGradient_);
   _rebuildForGradient_ = released and not prepareGradient_;
   found->config = config;
@@ -480,7 +485,7 @@ std::future<Backends::BackendPropagationResult> Backends::BackendManager::propag
     const auto hostReadStart = std::chrono::steady_clock::now();
     inputs.hostVariables = model.variableValues;
     for( const auto& binding : variableBindings ){
-      inputs.hostVariables.at(binding.valueIndex) = binding.event->getVariables().getVarList()[binding.variableIndex].getVarAsDouble();
+      inputs.hostVariables.at(binding.valueIndex) = binding.event->getVariables().getDouble(binding.variableIndex);
       ++_lastHostVariableReadCount_;
     }
     _lastHostVariableReadSeconds_ = std::chrono::duration<double>(std::chrono::steady_clock::now()-hostReadStart).count();

@@ -363,7 +363,7 @@ Backends::CpuBackendProfiler::Json Backends::CpuBackend::getWeightSchedulingDiag
       {"cacheInputEvaluation", _inputEvaluation_.toString()},
       {"cacheInputGroups", _cachedInputGroups_.size()},
       {"cacheInputStorageBytes", getCachedInputStorageBytes()},
-      {"perDialInputStorageBytes", model.dials.size() * sizeof(double)},
+      {"perDialInputStorageBytes", _cachedDialResponses_.size() * sizeof(double)},
       {"threads", _threadPool_.getNbThreads()}, {"events", model.events.size()},
       {"eventDialReferences", model.eventDialIndices.size()},
       {"commit", GundamVersionConfig::getVersionPostCommitHash()}};
@@ -519,7 +519,7 @@ void Backends::CpuBackend::initializeProfiler() {
       {"branch", GundamVersionConfig::getVersionBranch()}, {"compiler", __VERSION__},
       {"buildType", GUNDAM_CPU_BUILD_TYPE}, {"requiresEventBinning", _requiresEventBinning_},
       {"hasReweightCap", model.hasReweightCap}, {"parameters", model.parameterCount},
-      {"events", model.events.size()}, {"uniqueDials", model.dials.size()},
+      {"events", model.events.size()}, {"uniqueDials", _cachedDialResponses_.size()},
       {"eventDialReferences", model.eventDialIndices.size()}, {"cachedDials", _cachedDialCount_},
       {"weightSchedulingRequested", _weightScheduling_.toString()},
       {"cacheTraversalRequested", _cacheTraversal_.toString()},
@@ -552,7 +552,7 @@ void Backends::CpuBackend::initializeProfiler() {
   buffer("eventMetadata", model.events);
   buffer("weightDescriptors", model.eventWeights);
   buffer("eventDialIndices", model.eventDialIndices);
-  buffer("dialDescriptors", model.dials);
+  withDials([&](const auto& dials_){ buffer("dialDescriptors", dials_); });
   buffer("dialInputs", model.dialInputs);
   buffer("dialPayloads", model.dialPayloads);
   buffer("tableTerms", model.tableTerms);
@@ -568,11 +568,13 @@ void Backends::CpuBackend::initializeProfiler() {
   metadata["threadHistogramBytes"] = 2 * _threadPool_.getNbThreads()
       * (model.totalBins + model.samples.size()) * sizeof(double);
   std::array<std::size_t, 14> types{}, cachedTypes{}, referencedTypes{};
-  for( std::size_t i = 0; i < model.dials.size(); ++i ){
-    ++types[std::size_t(model.dials[i].type)];
-    if( _isCachedDial_[i] ){ ++cachedTypes[std::size_t(model.dials[i].type)]; }
-  }
-  for( auto index : model.eventDialIndices ){ ++referencedTypes[std::size_t(model.dials[index].type)]; }
+  withDials([&](const auto& dials_){
+    for( std::size_t i = 0; i < dials_.size(); ++i ){
+      ++types[std::size_t(dials_[i].type)];
+      if( _isCachedDial_[i] ){ ++cachedTypes[std::size_t(dials_[i].type)]; }
+    }
+    for( auto index : model.eventDialIndices ){ ++referencedTypes[std::size_t(dials_[index].type)]; }
+  });
   metadata["uniqueDialTypes"] = types;
   metadata["cachedDialTypes"] = cachedTypes;
   metadata["referencedDialTypes"] = referencedTypes;

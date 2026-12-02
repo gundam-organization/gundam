@@ -66,8 +66,9 @@ namespace Backends::Semantics {
     return inputs_.parameters.values.data();
   }
 
+  template<typename Dial>
   inline double evalDialResponse(const PropagationView& propagation_,
-                                 const BackendDialDescriptor& dialRef_,
+                                 const Dial& dialRef_,
                                  const PropagationInputs& inputs_) {
     if( isTableDial(dialRef_.type) ){
       const auto* table = inputs_.externalWeights[dialRef_.externalBlockIndex].values;

@@ -7,13 +7,14 @@
 class LikelihoodInterface;
 
 namespace Backends {
+  struct NativeDialProgramModel;
 
   struct EngineLayout {
     EngineView view{};
     EngineBindings bindings{};
 
     void clear();
-    void build(LikelihoodInterface& likelihoodInterface_);
+    void build(LikelihoodInterface& likelihoodInterface_, NativeDialProgramModel* nativePrograms_ = nullptr);
     [[nodiscard]] bool empty() const { return view.empty() and bindings.empty(); }
   };
 

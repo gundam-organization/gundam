@@ -66,8 +66,20 @@ void Backends::CpuBackend::build(const EngineView& engineView_) {
 }
 
 void Backends::CpuBackend::buildShared(std::shared_ptr<const EngineView> engineView_) {
+  buildImpl(std::move(engineView_), nullptr);
+}
+
+void Backends::CpuBackend::buildWithNativePrograms(std::shared_ptr<const EngineView> engineView_,
+                                                NativeDialProgramModel nativePrograms_) {
+  buildImpl(std::move(engineView_), &nativePrograms_);
+}
+
+void Backends::CpuBackend::buildImpl(std::shared_ptr<const EngineView> engineView_,
+                                   NativeDialProgramModel* nativePrograms_) {
   _isBuilt_ = false;
   _isGradientValidated_ = false;
+  _profiler_.reset();
+  std::vector<CpuDialDescriptor>{}.swap(_compactDials_);
   LogThrowIf(engineView_ == nullptr, "CpuBackend requires a model.");
   _engineView_ = std::move(engineView_);
   LogThrowIf(_engineView_->propagation.eventWeights.size() != _engineView_->propagation.events.size(),
@@ -75,10 +87,24 @@ void Backends::CpuBackend::buildShared(std::shared_ptr<const EngineView> engineV
   _lastResult_ = Result();
   LogInfo << "Preparing CPU execution programs and dial-response caches..." << std::endl;
   initializeThreads();
-  validateCompositePrograms(_engineView_->propagation);
-  _nativePrograms_.build(_engineView_->propagation, _engineView_->propagation.dials);
+  if( nativePrograms_ != nullptr ){
+    _nativePrograms_ = std::move(*nativePrograms_);
+    _nativePrograms_.dialInputs = _engineView_->propagation.dialInputs.data();
+    _nativePrograms_.payloads = _engineView_->propagation.dialPayloads.data();
+    // Folding can expand the binding table, so its final size is only known
+    // after compilation. Tighten excess capacity after the packing maps die.
+    auto& bindings = _nativePrograms_.formulaInputs;
+    if( bindings.capacity() - bindings.size() > bindings.capacity() / 8 ){
+      bindings.shrink_to_fit();
+    }
+  }
+  else{ _nativePrograms_.build(_engineView_->propagation, _engineView_->propagation.dials); }
+  if( not _nativePrograms_.formulaInputs.empty() ){
+    LogInfo << "CPU native formula bindings: " << _nativePrograms_.formulaInputs.size() << " entries, "
+            << _nativePrograms_.formulaInputs.capacity() * sizeof(FormulaInput) << " bytes reserved." << std::endl;
+  }
   std::size_t compositeScratchSize{0};
-  for( const auto& program : _engineView_->propagation.compositePrograms ){
+  for( const auto& program : _nativePrograms_.compositePrograms ){
     compositeScratchSize = std::max(compositeScratchSize, program.scratchSize());
   }
   _compositeScratch_.assign(_threadPool_.getNbThreads(), std::vector<double>(compositeScratchSize));
@@ -93,7 +119,7 @@ void Backends::CpuBackend::buildShared(std::shared_ptr<const EngineView> engineV
     formulaScratchSize = std::max(formulaScratchSize, program.stackSize + program.inputCount);
   }
   _formulaScratch_.assign(_threadPool_.getNbThreads(), std::vector<double>(formulaScratchSize));
-  initializeDialResponseCache();
+  initializeDialResponseCache(nativePrograms_ != nullptr);
   initializeWeightExecution();
   initializeBinFactorization();
   initializeWeightScheduling();
@@ -123,7 +149,7 @@ void Backends::CpuBackend::buildShared(std::shared_ptr<const EngineView> engineV
   _workerErrors_.resize(_threadPool_.getNbThreads());
   _eventStateCache_.build(model);
   _cachedContributionCount_ = 0;
-  initializeProfiler();
+  if( nativePrograms_ == nullptr ){ initializeProfiler(); }
   _isBuilt_ = true;
   LogInfo << "CPU execution ready: " << model.events.size() << " events, "
           << model.dials.size() << " dials, " << model.totalBins << " bins in host memory." << std::endl;
@@ -132,7 +158,7 @@ void Backends::CpuBackend::buildShared(std::shared_ptr<const EngineView> engineV
 bool Backends::CpuBackend::releaseHostDialDescriptors(EngineView& view_, bool prepareGradient_) {
   if( not _isBuilt_ or prepareGradient_ or &view_ != _engineView_.get() ){ return false; }
   auto& model = view_.propagation;
-  if( model.compositePrograms.empty() and model.formulaPrograms.empty() ){ return false; }
+  const bool releasedPrograms = not model.compositePrograms.empty() or not model.formulaPrograms.empty();
 
   // Value propagation uses the native programs. The manager rebuilds the
   // generic programs if an analytic gradient is requested later.
@@ -146,8 +172,21 @@ bool Backends::CpuBackend::releaseHostDialDescriptors(EngineView& view_, bool pr
   std::vector<BackendDialInputDescriptor>{}.swap(model.compositeInputs);
   std::vector<FormulaProgram>{}.swap(model.formulaPrograms);
   std::vector<FormulaInput>{}.swap(model.formulaInputs);
-  LogInfo << "Released " << bytes << " bytes of generic CPU dial program buffers." << std::endl;
-  return true;
+  if( releasedPrograms ){
+    LogInfo << "Released " << bytes << " bytes of generic CPU dial program buffers." << std::endl;
+  }
+  if( not model.dials.empty() and std::all_of(model.dials.begin(), model.dials.end(), CpuDialDescriptor::canPack) ){
+    _compactDials_.reserve(model.dials.size());
+    for( const auto& dial : model.dials ){ _compactDials_.emplace_back(dial); }
+    const auto saved = model.dials.capacity() * sizeof(BackendDialDescriptor)
+        - _compactDials_.capacity() * sizeof(CpuDialDescriptor);
+    std::vector<BackendDialDescriptor>{}.swap(model.dials);
+    LogInfo << "CPU dial descriptors: " << sizeof(CpuDialDescriptor) << " bytes per dial (was "
+            << sizeof(BackendDialDescriptor) << "), saved " << saved << " bytes." << std::endl;
+  }
+  if( _profiler_ == nullptr ){ initializeProfiler(); }
+  return releasedPrograms or not _compactDials_.empty()
+      or not _nativePrograms_.compositeInstances.empty() or not _nativePrograms_.formulaPrograms.empty();
 }
 
 void Backends::CpuBackend::updateDataHistograms(std::shared_ptr<const EngineView> engineView_) {
@@ -165,15 +204,21 @@ Backends::PropagationToken Backends::CpuBackend::requestPropagation(const Propag
   const auto propagationStart = std::chrono::steady_clock::now();
   const auto& model = _engineView_->propagation;
   const auto& likelihoodModel = _engineView_->likelihood;
-  inputs_.validate(model);
-  visitProducerGradientPublications(model,inputs_,_externalGradientDials_,
-      [&](std::size_t i_, std::size_t dialIndex_, const std::vector<double>* row_, bool valid_){
-    _externalGradientPublished_[i_] = valid_;
-    if( row_ == nullptr ){ _externalDialGradients_[i_].clear(); return; }
-    _externalDialGradients_[i_] = *row_;
-    auto unclamped = model.dials[dialIndex_];
-    unclamped.hasMinResponse = unclamped.hasMaxResponse = false;
-    _externalGradientResponses_[i_] = Semantics::evalDialResponse(model, unclamped, inputs_);
+  withDials([&](const auto& dials_){
+    inputs_.validate(model, dials_.size(), [&](std::size_t index_){
+      const auto type = dials_[index_].type;
+      return type == BackendDialType::ExternalWeight or isTableDial(type);
+    });
+    if( not _compactDials_.empty() ){ return; } // A gradient request rebuilds the generic layout.
+    visitProducerGradientPublications(model, inputs_, _externalGradientDials_,
+        [&](std::size_t i_, std::size_t dialIndex_, const std::vector<double>* row_, bool valid_){
+      _externalGradientPublished_[i_] = valid_;
+      if( row_ == nullptr ){ _externalDialGradients_[i_].clear(); return; }
+      _externalDialGradients_[i_] = *row_;
+      auto unclamped = model.dials[dialIndex_];
+      unclamped.hasMinResponse = unclamped.hasMaxResponse = false;
+      _externalGradientResponses_[i_] = Semantics::evalDialResponse(model, unclamped, inputs_);
+    });
   });
 
   if( _profiler_ ){
@@ -225,7 +270,7 @@ Backends::PropagationToken Backends::CpuBackend::requestPropagation(const Propag
 
   _lastTiming_.cachedDialStageSeconds = _cachedDialStageTimer_.eval().count();
   _lastTiming_.likelihoodHostSeconds = likelihoodModel.empty() ? 0. : _likelihoodHostTimer_.eval().count();
-  _lastTiming_.uniqueDialCount = model.dials.size();
+  _lastTiming_.uniqueDialCount = _cachedDialResponses_.size();
   _lastTiming_.cachedDialCount = _cachedDialCount_;
   _lastTiming_.eventDialIndexCount = model.eventDialIndices.size();
   _lastTiming_.splineScalarCount = model.dialPayloads.size();
@@ -367,7 +412,7 @@ void Backends::CpuBackend::initializeThreads() {
   );
 }
 
-void Backends::CpuBackend::initializeDialResponseCache() {
+void Backends::CpuBackend::initializeDialResponseCache(bool usePreparedPrograms_) {
   const auto& propagation = _engineView_->propagation;
   _parameterDependentCachedDialCount_ = 0;
   _multiInputCacheGroups_.clear();
@@ -384,10 +429,12 @@ void Backends::CpuBackend::initializeDialResponseCache() {
     const auto& dial = propagation.dials[iDial];
     Semantics::validateSurfaceDial(propagation, dial);
     Semantics::validateTableDial(propagation, dial);
-    validateFormulaDial(propagation, dial);
+    if( not usePreparedPrograms_ ){ validateFormulaDial(propagation, dial); }
     if( dial.type == BackendDialType::Formula and dial.inputCount == 0 ){
       _isCachedDial_[iDial] = true;
-      _cachedDialResponses_[iDial] = evaluateFormulaDial(propagation, dial, nullptr, _formulaScratch_[0].data());
+      _cachedDialResponses_[iDial] = usePreparedPrograms_
+          ? evaluatePackedFormula(_nativePrograms_, dial, iDial, nullptr, _formulaScratch_[0].data())
+          : evaluateFormulaDial(propagation, dial, nullptr, _formulaScratch_[0].data());
       _isCachedDialResponseValid_[iDial] = true;
       continue;
     }
@@ -575,7 +622,9 @@ void Backends::CpuBackend::updateCachedDialResponses(const PropagationInputs& in
   // Published blocks are borrowed. Retain only the evaluated responses needed
   // for lazy event-weight materialization and residual-cache invalidation.
   for( const auto& dial : _binFactorExternalDials_ ){
-    const double response = Semantics::evalDialResponse(propagation, propagation.dials[dial.index], inputs_);
+    const double response = withDials([&](const auto& dials_){
+      return Semantics::evalDialResponse(propagation, dials_[dial.index], inputs_);
+    });
     if( dial.affectsResidual and response != _cachedDialResponses_[dial.index] ){ _residualHistogramsValid_ = false; }
     _cachedDialResponses_[dial.index] = response;
   }
@@ -611,7 +660,7 @@ void Backends::CpuBackend::updateCachedDialResponses(const PropagationInputs& in
   // external-weight/constant-only model for a handful of changing responses.
   _usesLinearCacheTraversal_ = _cacheTraversal_ == CpuCacheTraversal::Auto
       and _dirtyCachedDialCount_ != 0
-      and _dirtyCachedDialCount_ >= propagation.dials.size() - _dirtyCachedDialCount_;
+      and _dirtyCachedDialCount_ >= _cachedDialResponses_.size() - _dirtyCachedDialCount_;
   if( not _usesLinearCacheTraversal_ and _dirtyCachedDialCount_ != 0 ){
     if( initial ){
       for( std::uint32_t dial = 0; dial < _isCachedDial_.size(); ++dial ){
@@ -681,21 +730,21 @@ void Backends::CpuBackend::updateCachedDialResponsesThread(int iThread_) {
   const auto& propagation = _engineView_->propagation;
   const auto bounds = GenericToolbox::ParallelWorker::getThreadBoundIndices(
       iThread_, _threadPool_.getNbThreads(),
-      _usesLinearCacheTraversal_ ? propagation.dials.size() : _dirtyCachedDialIndices_.size()
+      _usesLinearCacheTraversal_ ? _cachedDialResponses_.size() : _dirtyCachedDialIndices_.size()
   );
   const double* parameterValues = _activeInputs_->parameters.values.data();
-  auto update = [&](auto sampled_, auto linear_, auto shared_, auto grouped_, auto multi_){
+  auto update = [&](const auto& dials_, auto sampled_, auto linear_, auto shared_, auto grouped_, auto multi_){
     for( std::size_t iDirtyDial = bounds.beginIndex ; iDirtyDial < bounds.endIndex ; iDirtyDial++ ){
       const auto dialIndex = [&](){
         if constexpr( decltype(linear_)::value ){ return iDirtyDial; }
         else{ return std::size_t(_dirtyCachedDialIndices_[iDirtyDial]); }
       }();
       if constexpr( decltype(linear_)::value ){
-        if( not _isCachedDial_[dialIndex] or propagation.dials[dialIndex].type == BackendDialType::Shift
-            or (propagation.dials[dialIndex].type == BackendDialType::Formula
-                and propagation.dials[dialIndex].inputCount == 0) ){ continue; }
+        if( not _isCachedDial_[dialIndex] or dials_[dialIndex].type == BackendDialType::Shift
+            or (dials_[dialIndex].type == BackendDialType::Formula
+                and dials_[dialIndex].inputCount == 0) ){ continue; }
       }
-      const auto& dial = propagation.dials[dialIndex];
+      const auto& dial = dials_[dialIndex];
       if constexpr( decltype(multi_)::value ){
         if( dial.inputCount > 1 or dial.type == BackendDialType::Composite or dial.type == BackendDialType::Formula ){
           bool changed = not _isCachedDialResponseValid_[dialIndex];
@@ -757,21 +806,23 @@ void Backends::CpuBackend::updateCachedDialResponsesThread(int iThread_) {
       }
     }
   };
-  auto dispatch = [&](auto sampled_, auto shared_, auto grouped_){
+  auto dispatch = [&](const auto& dials_, auto sampled_, auto shared_, auto grouped_){
     auto selectArity = [&](auto multi_){
-      if( _usesLinearCacheTraversal_ ){ update(sampled_, std::true_type{}, shared_, grouped_, multi_); }
-      else{ update(sampled_, std::false_type{}, shared_, grouped_, multi_); }
+      if( _usesLinearCacheTraversal_ ){ update(dials_, sampled_, std::true_type{}, shared_, grouped_, multi_); }
+      else{ update(dials_, sampled_, std::false_type{}, shared_, grouped_, multi_); }
     };
     if( _multiInputCacheGroups_.empty() ){ selectArity(std::false_type{}); }
     else{ selectArity(std::true_type{}); }
   };
-  auto select = [&](auto sampled_){
-    if( _lastTiming_.sharedCacheInputs ){ dispatch(sampled_, std::true_type{}, std::true_type{}); }
-    else if( not _cachedInputGroups_.empty() ){ dispatch(sampled_, std::false_type{}, std::true_type{}); }
-    else{ dispatch(sampled_, std::false_type{}, std::false_type{}); }
+  auto select = [&](const auto& dials_, auto sampled_){
+    if( _lastTiming_.sharedCacheInputs ){ dispatch(dials_, sampled_, std::true_type{}, std::true_type{}); }
+    else if( not _cachedInputGroups_.empty() ){ dispatch(dials_, sampled_, std::false_type{}, std::true_type{}); }
+    else{ dispatch(dials_, sampled_, std::false_type{}, std::false_type{}); }
   };
-  if( probe.get() != nullptr ){ select(std::true_type{}); }
-  else{ select(std::false_type{}); }
+  withDials([&](const auto& dials_){
+    if( probe.get() != nullptr ){ select(dials_, std::true_type{}); }
+    else{ select(dials_, std::false_type{}); }
+  });
 }
 
 void Backends::CpuBackend::initializeWeightExecution() {
@@ -1008,19 +1059,23 @@ template<bool allResponsesCached, bool useReweightCap, bool dynamicScheduling>
 void Backends::CpuBackend::calculateEventWeightsKernel(int iThread_) {
   const auto& model = _engineView_->propagation;
   auto reweightRange = [&](std::size_t begin_, std::size_t end_){
-    auto evaluate = [this, &model](std::uint32_t dial_){
-      return _isCachedDial_[dial_] ? _cachedDialResponses_[dial_]
-          : Semantics::evalDialResponse(model, model.dials[dial_], *_activeInputs_);
+    auto reweight = [&](const auto& dials_){
+      auto evaluate = [this, &model, &dials_](std::uint32_t dial_){
+        return _isCachedDial_[dial_] ? _cachedDialResponses_[dial_]
+            : Semantics::evalDialResponse(model, dials_[dial_], *_activeInputs_);
+      };
+      if( _useInterleavedWeights_ ){
+        CpuWeightKernels::reweightInterleaved<allResponsesCached, useReweightCap>(
+            model.eventWeights.data(), model.eventDialIndices.data(), _cachedDialResponses_.data(),
+            _activeResult_->eventWeights.data(), begin_, end_, model.maxReweight, evaluate);
+        return;
+      }
+      CpuWeightKernels::reweight<allResponsesCached, useReweightCap>(
+        model.eventWeights.data(), model.eventDialIndices.data(), _cachedDialResponses_.data(),
+        _activeResult_->eventWeights.data(), begin_, end_, model.maxReweight, evaluate);
     };
-    if( _useInterleavedWeights_ ){
-      CpuWeightKernels::reweightInterleaved<allResponsesCached, useReweightCap>(
-          model.eventWeights.data(), model.eventDialIndices.data(), _cachedDialResponses_.data(),
-          _activeResult_->eventWeights.data(), begin_, end_, model.maxReweight, evaluate);
-      return;
-    }
-    CpuWeightKernels::reweight<allResponsesCached, useReweightCap>(
-      model.eventWeights.data(), model.eventDialIndices.data(), _cachedDialResponses_.data(),
-      _activeResult_->eventWeights.data(), begin_, end_, model.maxReweight, evaluate);
+    if constexpr( allResponsesCached ){ reweight(model.dials); }
+    else{ withDials(reweight); }
   };
   WeightWorkerStats stats;
   if constexpr( dynamicScheduling ){

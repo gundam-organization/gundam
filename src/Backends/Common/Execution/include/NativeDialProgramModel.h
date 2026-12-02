@@ -1,6 +1,7 @@
 #ifndef GUNDAM_NATIVE_DIAL_PROGRAM_MODEL_H
 #define GUNDAM_NATIVE_DIAL_PROGRAM_MODEL_H
 #include "EngineView.h"
+#include <memory>
 #include <utility>
 namespace Backends {
   struct NativeCompositeTemplate {
@@ -25,6 +26,19 @@ namespace Backends {
     std::vector<BackendDialInputDescriptor> compositeInputs;
     std::vector<std::size_t> compositeNodeData;
     void build(const PropagationView& source_, const std::vector<BackendDialDescriptor>& roots_);
+  };
+
+  // EngineLayout can compile a root as soon as its generic program is
+  // available and reuse the source buffers for the next root.
+  class NativeDialProgramBuilder {
+  public:
+    NativeDialProgramBuilder(NativeDialProgramModel& output_, const PropagationView& source_);
+    ~NativeDialProgramBuilder();
+    void addRoot(const BackendDialDescriptor& dial_, std::size_t index_, std::size_t rootCount_);
+    void addComposite(const CompositeProgram& program_);
+  private:
+    struct Implementation;
+    std::unique_ptr<Implementation> _impl_;
   };
 }
 #endif

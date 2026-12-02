@@ -9,6 +9,7 @@
 #include "BackendTypes.h"
 #include "Backend.h"
 #include "CpuBackendProfiler.h"
+#include "CpuDialDescriptor.h"
 #include "CpuCacheAlignment.h"
 #include "CpuWeightProbe.h"
 #include "PropagationInputs.h"
@@ -55,6 +56,7 @@ ENUM_FIELD( Indexed )
     [[nodiscard]] std::vector<double> getLikelihoodGradient(const PropagationToken& token_) override;
     void build(const EngineView& engineView_) override;
     void buildShared(std::shared_ptr<const EngineView> engineView_) override;
+    void buildWithNativePrograms(std::shared_ptr<const EngineView> engineView_, NativeDialProgramModel nativePrograms_);
     bool releaseHostDialDescriptors(EngineView& view_, bool prepareGradient_) override;
     void updateDataHistograms(std::shared_ptr<const EngineView> engineView_) override;
     PropagationToken requestPropagation(const PropagationInputs& inputs_) override;
@@ -88,12 +90,13 @@ ENUM_FIELD( Indexed )
     void configureImpl() override;
 
   private:
+    void buildImpl(std::shared_ptr<const EngineView> engineView_, NativeDialProgramModel* nativePrograms_);
     using Result = PropagationResult;
 
     [[nodiscard]] bool isCurrentToken(const PropagationToken& token_) const;
     void initializeThreads();
     void initializeProfiler();
-    void initializeDialResponseCache();
+    void initializeDialResponseCache(bool usePreparedPrograms_);
     void initializeCachedInputGroups();
     [[nodiscard]] std::size_t getCachedInputStorageBytes() const;
     void initializeWeightExecution();
@@ -112,6 +115,10 @@ ENUM_FIELD( Indexed )
     void updateEventVariablesThread(int iThread_);
     void updateEventBinningThread(int iThread_);
     double evalResponse(std::size_t dial_) const;
+    template<typename Function> decltype(auto) withDials(Function&& function_) const {
+      if( not _compactDials_.empty() ){ return function_(_compactDials_); }
+      return function_(_engineView_->propagation.dials);
+    }
     void calculateHistograms(Result& result_);
     bool calculateFactoredHistograms(const PropagationInputs& inputs_);
     void ensureEventWeights() const;
@@ -192,6 +199,7 @@ ENUM_FIELD( Indexed )
     std::vector<double> _externalGradientResponses_{};
     std::vector<std::vector<double>> _externalDialGradients_{};
     std::vector<std::uint8_t> _isCachedDial_{};
+    std::vector<CpuDialDescriptor> _compactDials_{};
     std::vector<std::uint8_t> _isCachedDialResponseValid_{};
     bool _isDialResponseCachePrimed_{false};
     std::vector<std::vector<double>> _threadHistogramSums_{};

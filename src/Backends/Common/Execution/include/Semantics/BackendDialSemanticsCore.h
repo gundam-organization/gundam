@@ -41,8 +41,9 @@ namespace Backends::Semantics {
     return transformed + inputRef_.mirrorMin;
   }
 
+  template<typename Dial>
   GUNDAM_BACKEND_FORCE_INLINE GUNDAM_BACKEND_HOST_DEVICE
-  double clampDialResponse(const BackendDialDescriptor& dialRef_, double response_) {
+  double clampDialResponse(const Dial& dialRef_, double response_) {
     if( dialRef_.hasMinResponse and response_ < dialRef_.minResponse ){
       return processLowerResponse(response_, dialRef_.minResponse, dialRef_.smoothing);
     }
@@ -59,14 +60,16 @@ namespace Backends::Semantics {
     return parameterValues_[inputRef_.parameterIndex];
   }
 
+  template<typename Dial>
   GUNDAM_BACKEND_FORCE_INLINE GUNDAM_BACKEND_HOST_DEVICE
-  const double* getDialPayload(const double* dialPayloads_, const BackendDialDescriptor& dialRef_) {
+  const double* getDialPayload(const double* dialPayloads_, const Dial& dialRef_) {
     GUNDAM_BACKEND_SEMANTICS_ASSERT(dialPayloads_ != nullptr or dialRef_.payloadSize == 0);
     return dialPayloads_ + dialRef_.payloadOffset;
   }
 
+  template<typename Dial>
   GUNDAM_BACKEND_FORCE_INLINE GUNDAM_BACKEND_HOST_DEVICE
-  double evalDialResponseFromInput(const BackendDialDescriptor& dialRef_,
+  double evalDialResponseFromInput(const Dial& dialRef_,
                                    double inputValue_,
                                    const double* payload_) {
     switch( dialRef_.type ){
@@ -138,8 +141,9 @@ namespace Backends::Semantics {
     return 1.;
   }
 
+  template<typename Dial>
   GUNDAM_BACKEND_FORCE_INLINE GUNDAM_BACKEND_HOST_DEVICE
-  double evalDialResponse(const BackendDialDescriptor& dialRef_,
+  double evalDialResponse(const Dial& dialRef_,
                           const BackendDialInputDescriptor* dialInputs_,
                           const double* dialPayloads_,
                           const double* parameterValues_) {
