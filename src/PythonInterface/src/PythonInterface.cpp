@@ -49,7 +49,6 @@
 #include <pybind11/chrono.h>
 #include <pybind11/stl_bind.h>
 
-#include <algorithm>
 #include <cstdio>
 #include <cerrno>
 #include <cstring>
@@ -338,12 +337,7 @@ PYBIND11_MODULE(GUNDAM, module) {
   pybind11::bind_vector<std::vector<EventDialCache::CacheEntry>>(module, "EventDialCacheEntryList");
 
   pybind11::class_<EventDialCache>(module, "EventDialCache")
-  .def("hasVariableResponses", [](const EventDialCache& this_){
-    const auto& entries = this_.getCache();
-    return std::any_of(entries.begin(), entries.end(), [](const EventDialCache::CacheEntry& entry_){
-      return entry_.variableResponses != nullptr;
-    });
-  })
+  .def("hasVariableResponses", &EventDialCache::hasVariableResponses)
   .def("getCacheMemorySize", &EventDialCache::getCacheMemorySize,
        "Allocated bytes in cache vector buffers; excludes events, dial objects and allocator overhead.")
   .def("getFillIndex", &EventDialCache::getFillIndex)
@@ -360,14 +354,13 @@ PYBIND11_MODULE(GUNDAM, module) {
   .def("isValidValue", &Parameter::isValidValue)
   .def("toNormalizedValue", [](const Parameter& this_, double value_){
     return ParameterSet::toNormalizedParValue(value_, this_);
-  })
+  }, pybind11::arg("value"))
   .def("isFree", &Parameter::isFree)
   .def("getStepSize", &Parameter::getStepSize)
   .def("getPriorValue", &Parameter::getPriorValue)
   .def("getStdDevValue", &Parameter::getStdDevValue)
   .def("getThrowValue", &Parameter::getThrowValue)
   .def("getParameterValue", &Parameter::getParameterValue)
-  .def("isPenaltyDisabled", &Parameter::isPenaltyDisabled)
   .def("getSummary", &Parameter::getSummary)
   .def("setParameterValue", &Parameter::setParameterValue, pybind11::arg("parameterValue"), pybind11::arg("force") = false)
   .def("setIsFixed", &Parameter::setIsFixed)
@@ -651,6 +644,9 @@ PYBIND11_MODULE(GUNDAM, module) {
   .def("getMinimizerFitParameterPtr", pybind11::overload_cast<>(&MinimizerBase::getMinimizerFitParameterPtr),
        pybind11::return_value_policy::reference_internal)
   .def("evalFit", [](MinimizerBase& this_, const std::vector<double>& parArray_){
+    if( parArray_.size() != this_.getMinimizerFitParameterPtr().size() ){
+      throw pybind11::value_error("Fit point dimension does not match the fit parameter count.");
+    }
     return this_.evalFit(parArray_.data());
   }, pybind11::arg("parArray"))
   .def("evalFitGradientAt", [](MinimizerBase& this_, const std::vector<double>& parameters_){
@@ -663,12 +659,11 @@ PYBIND11_MODULE(GUNDAM, module) {
   }, pybind11::arg("parameters"))
   .def("evalFitGradient", &MinimizerBase::evalFitGradient)
   .def("getGradient", &MinimizerBase::getGradient, pybind11::return_value_policy::reference_internal)
-  .def("getMinimizerFitParameterList", pybind11::overload_cast<>(&MinimizerBase::getMinimizerFitParameterList), pybind11::return_value_policy::reference)
+  .def("getMinimizerFitParameterList", pybind11::overload_cast<>(&MinimizerBase::getMinimizerFitParameterPtr),
+       pybind11::return_value_policy::reference_internal)
   ;
 
   pybind11::class_<RootMinimizer, MinimizerBase>(module, "RootMinimizer")
-  .def("updateFitParameterSettings", &RootMinimizer::updateFitParameterSettings)
-  .def("getFunctionPrecision", &RootMinimizer::getFunctionPrecision)
   .def("updateFitParameterSettings", &RootMinimizer::updateFitParameterSettings)
   .def("getFunctionPrecision", &RootMinimizer::getFunctionPrecision)
   .def("isUsingAnalyticGradient", &RootMinimizer::isUsingAnalyticGradient)
