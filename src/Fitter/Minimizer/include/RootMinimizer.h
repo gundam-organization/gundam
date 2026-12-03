@@ -18,6 +18,7 @@
 #include "TMatrixD.h"
 #include "TMatrixDSym.h"
 
+#include <cmath>
 #include <functional>
 #include <memory>
 #include <string>
@@ -48,6 +49,8 @@ public:
   void setEnableSimplexBeforeMinimize(bool enableSimplexBeforeMinimize_){ _preFitWithSimplex_ = enableSimplexBeforeMinimize_; }
 
   // const getters
+  [[nodiscard]] unsigned int getNbFunctionCalls() const { return _rootMinimizer_ ? _rootMinimizer_->NCalls() : 0; }
+  [[nodiscard]] double getEdm() const { return _rootMinimizer_ ? _rootMinimizer_->Edm() : std::nan("unset"); }
   [[nodiscard]] bool hasConverged() const { return _fitHasConverged_; }
   [[nodiscard]] bool isMinimizeDone() const { return _minimizeDone_; }
   [[nodiscard]] double getTargetEdm() const;
