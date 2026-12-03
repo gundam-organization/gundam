@@ -4,8 +4,8 @@
 #include "Semantics/BackendDialSemantics.h"
 
 #include <algorithm>
-#include <bit>
 #include <cmath>
+#include <cstring>
 #include <functional>
 #include <limits>
 #include <stdexcept>
@@ -24,6 +24,12 @@ namespace {
       throw std::runtime_error("Device propagation exceeds the 32-bit indexing limit.");
     }
     return Backends::DeviceIndex(value_);
+  }
+  Backends::DeviceIndex floatBits(const float& value_) {
+    Backends::DeviceIndex bits;
+    static_assert(sizeof(bits) == sizeof(value_));
+    std::memcpy(&bits, &value_, sizeof(bits));
+    return bits;
   }
   Backends::ObservableScalar scalar(double value_) {
     float result = float(value_);
@@ -156,8 +162,8 @@ void Backends::DevicePropagationModel::build(
           if( input.source != ProgramInputSource::Constant ){ continue; }
           input.source = ProgramInputSource::InstanceConstant;
           input.index = index(compositeBindings.size() - firstBinding);
-          compositeBindings.push_back(std::bit_cast<DeviceIndex>(input.value.high));
-          compositeBindings.push_back(std::bit_cast<DeviceIndex>(input.value.low));
+          compositeBindings.push_back(floatBits(input.value.high));
+          compositeBindings.push_back(floatBits(input.value.low));
           input.value = {};
         }
         packed.dial.firstProgramInput = packed.firstInput;
