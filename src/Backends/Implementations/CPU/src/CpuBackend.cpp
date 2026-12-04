@@ -99,6 +99,27 @@ void Backends::CpuBackend::buildImpl(std::shared_ptr<const EngineView> engineVie
     }
   }
   else{ _nativePrograms_.build(_engineView_->propagation, _engineView_->propagation.dials); }
+  const auto& propagation = _engineView_->propagation;
+  _compositeOutputGroups_.clear();
+  if( not propagation.compositeOutputGroups.empty() ){
+    _compositeOutputGroups_.resize(_nativePrograms_.compositeInstances.size(), nullptr);
+    for( const auto& group : propagation.compositeOutputGroups ){
+      const auto& instance = _nativePrograms_.compositeInstances.at(group.programIndex);
+      const auto& program = _nativePrograms_.compositePrograms.at(instance.programIndex);
+      LogThrowIf(group.outputCount == 0 or group.firstDial >= propagation.dials.size()
+                 or group.outputCount > propagation.dials.size() - group.firstDial,
+                 "Invalid CPU composite output group.");
+      for( std::size_t i = 0; i < group.outputCount; ++i ){
+        const auto& dial = propagation.dials[group.firstDial + i];
+        const auto slot = propagation.compositeOutputSlots.at(group.firstSlot + i);
+        LogThrowIf(dial.type != BackendDialType::Composite or dial.compositeProgram != group.programIndex
+                   or slot < program.inputCount or slot >= program.scratchSize(),
+                   "Invalid CPU composite output dial or scratch slot.");
+      }
+      LogThrowIf(_compositeOutputGroups_[group.programIndex] != nullptr, "Duplicate CPU composite output group.");
+      _compositeOutputGroups_[group.programIndex] = &group;
+    }
+  }
   if( not _nativePrograms_.formulaInputs.empty() ){
     LogInfo << "CPU native formula bindings: " << _nativePrograms_.formulaInputs.size() << " entries, "
             << _nativePrograms_.formulaInputs.capacity() * sizeof(FormulaInput) << " bytes reserved." << std::endl;
@@ -725,6 +746,11 @@ void Backends::CpuBackend::updateCachedDialResponses(const PropagationInputs& in
       std::chrono::steady_clock::now() - executionStart).count();
 }
 
+const Backends::CompositeOutputGroup* Backends::CpuBackend::getCompositeOutputGroup(std::size_t program_) const {
+  if( _compositeOutputGroups_.empty() ){ return nullptr; }
+  return _compositeOutputGroups_[program_];
+}
+
 void Backends::CpuBackend::updateCachedDialResponsesThread(int iThread_) {
   CpuBackendProfiler::WorkerScope probe(_profiler_.get(), CpuBackendProfiler::Stage::Cache, iThread_);
   const auto& propagation = _engineView_->propagation;
@@ -747,18 +773,34 @@ void Backends::CpuBackend::updateCachedDialResponsesThread(int iThread_) {
       const auto& dial = dials_[dialIndex];
       if constexpr( decltype(multi_)::value ){
         if( dial.inputCount > 1 or dial.type == BackendDialType::Composite or dial.type == BackendDialType::Formula ){
+          const auto* outputs = dial.type == BackendDialType::Composite
+              ? getCompositeOutputGroup(dial.compositeProgram) : nullptr;
+          // Only the first output may read or update this group's cached responses.
+          if( outputs != nullptr and dialIndex != outputs->firstDial ){ continue; }
           bool changed = not _isCachedDialResponseValid_[dialIndex];
           for( std::size_t i = 0; i < dial.inputCount and not changed; ++i ){
             changed = _changedCacheParameters_[propagation.dialInputs[dial.firstInput + i].parameterIndex];
           }
           if( not changed ){ continue; }
-          _cachedDialResponses_[dialIndex] = dial.type == BackendDialType::Composite
-              ? evaluatePackedComposite(_nativePrograms_, dial, parameterValues, _compositeScratch_[iThread_].data(),
-                                  _formulaScratch_[iThread_].data())
-              : dial.type == BackendDialType::Formula
-                  ? evaluatePackedFormula(_nativePrograms_, dial, dialIndex, parameterValues, _formulaScratch_[iThread_].data())
-                  : Semantics::evalDialResponse(propagation, dial, *_activeInputs_);
-          _isCachedDialResponseValid_[dialIndex] = true;
+          if( outputs != nullptr ){
+            auto* scratch = _compositeScratch_[iThread_].data();
+            evaluatePackedComposite<false>(_nativePrograms_, dial, parameterValues, scratch, _formulaScratch_[iThread_].data());
+            for( std::size_t i = 0; i < outputs->outputCount; ++i ){
+              const auto outputDial = outputs->firstDial + i;
+              const auto slot = propagation.compositeOutputSlots[outputs->firstSlot + i];
+              _cachedDialResponses_[outputDial] = Semantics::clampDialResponse(dials_[outputDial], scratch[slot]);
+              _isCachedDialResponseValid_[outputDial] = true;
+            }
+          }
+          else{
+            _cachedDialResponses_[dialIndex] = dial.type == BackendDialType::Composite
+                ? evaluatePackedComposite(_nativePrograms_, dial, parameterValues, _compositeScratch_[iThread_].data(),
+                                    _formulaScratch_[iThread_].data())
+                : dial.type == BackendDialType::Formula
+                    ? evaluatePackedFormula(_nativePrograms_, dial, dialIndex, parameterValues, _formulaScratch_[iThread_].data())
+                    : Semantics::evalDialResponse(propagation, dial, *_activeInputs_);
+            _isCachedDialResponseValid_[dialIndex] = true;
+          }
           if constexpr( decltype(sampled_)::value ){
             ++probe.get()->evaluatedDials;
             ++probe.get()->evaluatedDialTypes[std::size_t(dial.type)];

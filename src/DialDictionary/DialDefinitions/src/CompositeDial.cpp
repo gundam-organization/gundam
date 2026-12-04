@@ -7,6 +7,7 @@
 #include "Logger.h"
 
 #include <cmath>
+#include <cstring>
 #include <exception>
 #include <algorithm>
 #include <map>
@@ -166,6 +167,13 @@ const CompositeDial::NodeSettings* CompositeDial::NodeSettingsCache::get(
 const double* CompositeDial::getNodeEventValues(const NodeBinding& binding_) const{
   if( binding_.settings->eventFormula == nullptr or not getOutputs().empty() ){ return nullptr; }
   return _eventValues_.data() + binding_.firstEventValue;
+}
+
+double CompositeDial::getNodeEventValue(int nodeIndex_, std::size_t eventIndex_) const {
+  if( getOutputs().empty() ){
+    return _eventValues_.at(_nodeBindings_.at(nodeIndex_).firstEventValue + eventIndex_);
+  }
+  return _eventValues_.at(_definition_->eventInputIndices.at(nodeIndex_).at(eventIndex_));
 }
 
 void CompositeDial::prepareEventInputs(const std::vector<DialCollection>& collections_){
@@ -414,4 +422,23 @@ std::string CompositeDial::getSummary() const {
   std::stringstream ss;
   ss << "Composite: " << _definition_->nodes.size() << " nodes, output=" << _definition_->nodes[_outputIndex_].name;
   return ss.str();
+}
+
+double CompositeOutputDial::Evaluation::eval(const DialInputBuffer& input_, std::size_t output_){
+  std::lock_guard<std::mutex> lock(_mutex_);
+  const auto& values = input_.getInputBuffer();
+  const bool sameValues = values.size() == _inputs_.size() and
+      (values.empty() or std::memcmp(values.data(), _inputs_.data(), values.size() * sizeof(double)) == 0);
+  if( _responses_.empty() or _revision_ != input_.getRevision() or not sameValues ){
+    auto updated = _graph_->evalOutputs(input_);
+    _inputs_ = values;
+    _responses_ = std::move(updated);
+    _revision_ = input_.getRevision();
+  }
+  return _responses_.at(output_);
+}
+
+std::vector<double> CompositeOutputDial::evalGradients(const DialInputBuffer& input_) const {
+  const auto& graph = getGraph();
+  return graph.evalOutputGradients(input_, graph.getOutputs().at(_output_).nodeIndex);
 }

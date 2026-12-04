@@ -71,6 +71,66 @@ def compare_gradient(path, dial, backend_type=None):
             assert math.isclose(actual, numeric, rel_tol=3e-5, abs_tol=3e-6), (point, actual, numeric)
 
 
+def compare_multiple_outputs(path, traversal):
+    p, q = {'parameterName': 'p'}, {'parameterName': 'q'}
+    x = {'eventVariable': 'X'}
+    momentum = {'dialResponse': 'momentum'}
+    dial = dict(name='migration', dialType='Composite', options=dict(
+        outputs=[
+            dict(node='momentum', applyToVariable='X', variableResponseMode='Override'),
+            dict(node='energy', applyToVariable='q3', variableResponseMode='Override'),
+            dict(node='weight'),
+        ],
+        nodes=[
+            helpers.formula('momentum', '[arg0]+[arg1]', p, x),
+            helpers.formula('energy', '[arg0]+2.*[arg1]', momentum, x),
+            helpers.formula('weight', '1.+[arg0]*[arg1]', momentum, q),
+        ],
+    ))
+    engines = []
+    for backend in (False, True):
+        config = helpers.make_config(path, copy.deepcopy(dial))
+        likelihood = config['likelihoodInterfaceConfig']
+        likelihood['backendManagerConfig'] = {
+            'isEnabled': backend, 'useBackend': 'CPU',
+        }
+        sample = likelihood['propagatorConfig']['sampleSetConfig']['sampleList'][0]
+        sample['binningResponse'] = {'isEnabled': True, 'variables': [{'name': 'X', 'width': .4}]}
+        config['minimizerConfig'] = {'useNormalizedFitSpace': False}
+        engine = helpers.build(config)
+        if backend:
+            engine.getBackendsManager().setDiagnosticCpuCacheTraversal(traversal)
+        engines.append(engine)
+
+    def event_state(engine):
+        model = engine.getLikelihoodInterface().getModelPropagator()
+        sample = model.getSampleSet().getSampleList()[0]
+        return [(event.getEventWeight(), event.getIndices().bin,
+                 event.getVariables().fetchVariable('X').getVarAsDouble(),
+                 event.getVariables().fetchVariable('q3').getVarAsDouble())
+                for event in sample.getEventList()]
+
+    for point in ([.37, .21], [.37, .21], [-.43, .21], [-.43, .61], [.5, .25]):
+        minimizers = [engine.getMinimizer() for engine in engines]
+        for minimizer in minimizers:
+            minimizer.evalFit(point)
+        for engine in engines:
+            engine.evaluateLikelihood()
+        for reference, actual in zip(*(event_state(engine) for engine in engines), strict=True):
+            for expected, value in zip(reference, actual):
+                helpers.close(value, expected)
+
+    # This also exercises rebuilding the CPU model with gradient descriptors.
+    minimizer = engines[1].getMinimizer()
+    point = [.37, .21]
+    for index, analytic in enumerate(minimizer.evalFitGradientAt(point)):
+        up, down = list(point), list(point)
+        up[index] += 1e-5
+        down[index] -= 1e-5
+        numeric = (minimizer.evalFit(up) - minimizer.evalFit(down)) / 2e-5
+        assert math.isclose(analytic, numeric, rel_tol=3e-5, abs_tol=3e-6), (analytic, numeric)
+
+
 def main():
     import GUNDAM
     if not hasattr(GUNDAM.FitterEngine, 'getBackendsManager'):
@@ -84,6 +144,8 @@ def main():
     binning = {'binningDefinition': [{'name': 'X', 'edges': [0, 1, 2, 3]}]}
     for threads in (1, 3):
         GUNDAM.setNumberOfThreads(threads)
+        for traversal in ('Auto', 'Indexed'):
+            compare_multiple_outputs(path, traversal)
         source = dict(name='source', dialType='Norm', dialInputList=[p],
                       useMirrorDial=True, mirrorLowEdge=-1., mirrorHighEdge=2.,
                       dialResponseLimits={'min': -.2, 'max': 1.8},

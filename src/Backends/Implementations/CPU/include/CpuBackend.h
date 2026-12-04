@@ -114,6 +114,7 @@ ENUM_FIELD( Indexed )
     void runEventStateJob(const std::string& jobName_);
     void updateEventVariablesThread(int iThread_);
     void updateEventBinningThread(int iThread_);
+    [[nodiscard]] const CompositeOutputGroup* getCompositeOutputGroup(std::size_t program_) const;
     double evalResponse(std::size_t dial_) const;
     template<typename Function> decltype(auto) withDials(Function&& function_) const {
       if( not _compactDials_.empty() ){ return function_(_compactDials_); }
@@ -144,6 +145,7 @@ ENUM_FIELD( Indexed )
     std::size_t _cachedContributionCount_{0};
     GenericToolbox::Time::Timer _variableStageTimer_{};
     GenericToolbox::Time::Timer _binningStageTimer_{};
+    std::vector<const CompositeOutputGroup*> _compositeOutputGroups_;
     NativeDialProgramModel _nativePrograms_;
     std::shared_ptr<const EngineView> _engineView_{std::make_shared<EngineView>()};
     mutable Result _lastResult_{};

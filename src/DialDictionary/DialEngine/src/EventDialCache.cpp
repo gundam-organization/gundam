@@ -12,58 +12,7 @@
 #include "Logger.h"
 
 #include <algorithm>
-#include <cstring>
-#include <mutex>
 #include <unordered_map>
-
-namespace {
-  struct CompositeResponses {
-    explicit CompositeResponses(std::shared_ptr<const CompositeDial> graph_) : graph(std::move(graph_)) {}
-
-    double eval(const DialInputBuffer& input_, std::size_t output_){
-      std::lock_guard<std::mutex> lock(mutex);
-      const auto& values = input_.getInputBuffer();
-      const bool sameValues = values.size() == inputs.size() and
-          (values.empty() or std::memcmp(values.data(), inputs.data(), values.size() * sizeof(double)) == 0);
-      if( responses.empty() or revision != input_.getRevision() or not sameValues ){
-        auto updated = graph->evalOutputs(input_);
-        inputs = values;
-        responses = std::move(updated);
-        revision = input_.getRevision();
-      }
-      return responses.at(output_);
-    }
-
-    std::shared_ptr<const CompositeDial> graph;
-    std::mutex mutex;
-    std::uint64_t revision{0};
-    std::vector<double> inputs;
-    std::vector<double> responses;
-  };
-
-  class CompositeOutputDial : public DialBase {
-  public:
-    CompositeOutputDial(std::shared_ptr<CompositeResponses> responses_, std::size_t output_)
-        : _responses_(std::move(responses_)), _output_(output_) {}
-
-    std::unique_ptr<DialBase> clone() const override { return std::make_unique<CompositeOutputDial>(*this); }
-    std::string getDialTypeName() const override { return "CompositeOutput"; }
-    double evalResponse(const DialInputBuffer& input_) const override { return _responses_->eval(input_, _output_); }
-    bool hasAnalyticGradient() const override { return _responses_->graph->hasAnalyticGradient(); }
-    std::vector<double> evalGradients(const DialInputBuffer& input_) const override {
-      const auto& graph = *_responses_->graph;
-      return graph.evalOutputGradients(input_, graph.getOutputs().at(_output_).nodeIndex);
-    }
-    double evalGradient(const DialInputBuffer& input_, int index_) const override {
-      return evalGradients(input_).at(index_);
-    }
-
-  private:
-    std::shared_ptr<CompositeResponses> _responses_;
-    std::size_t _output_;
-  };
-}
-
 
 size_t EventDialCache::getCacheMemorySize() const{
   size_t bytes = _indexedCache_.capacity() * sizeof(IndexedCacheEntry)
@@ -271,7 +220,7 @@ void EventDialCache::buildReferenceCache( SampleSet& sampleSet_, std::vector<Dia
         if( const auto graph = std::dynamic_pointer_cast<const CompositeDial>(interface->getDial().dialPtr);
             graph != nullptr and not graph->getOutputs().empty() ){
           static const DialResponseSupervisor variableSupervisor;
-          auto responses = std::make_shared<CompositeResponses>(graph);
+          auto responses = std::make_shared<CompositeOutputDial::Evaluation>(graph);
           for( std::size_t iOutput = 0; iOutput < graph->getOutputs().size(); ++iOutput ){
             const auto& output = graph->getOutputs()[iOutput];
             auto projection = std::make_shared<DialInterface>();

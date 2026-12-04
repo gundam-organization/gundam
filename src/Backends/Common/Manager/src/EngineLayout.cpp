@@ -118,13 +118,14 @@ namespace {
   bool compileFormula(Backends::PropagationView& model_, Backends::BackendDialDescriptor& dial_,
                       const DialBase* base_, FormulaProgramMap& programs_, const std::string& path_,
                       const EventFormula::Definition* definition_ = nullptr,
-                      const double* eventValues_ = nullptr) {
+                      const CompositeDial* graph_ = nullptr, int nodeIndex_ = -1) {
+    const double* eventValues = nullptr;
     const auto* eventFormula = dynamic_cast<const EventFormula*>(base_);
     const auto* formula = dynamic_cast<const RootFormula*>(eventFormula == nullptr ? base_ : eventFormula->getFormula());
     if( formula == nullptr ){ return false; }
     if( eventFormula != nullptr ){
       definition_ = &eventFormula->getDefinition();
-      eventValues_ = eventFormula->getEventValues().data();
+      eventValues = eventFormula->getEventValues().data();
     }
     dial_.type = Backends::BackendDialType::Formula;
     const auto inserted = programs_.emplace(formula, model_.formulaPrograms.size());
@@ -150,7 +151,8 @@ namespace {
       else{
         const auto& source = definition_->inputs.at(i);
         model_.formulaInputs.push_back({source.parameterIndex,
-            source.eventIndex < 0 ? 0. : eventValues_[source.eventIndex]});
+            source.eventIndex < 0 ? 0. : (eventValues != nullptr ? eventValues[source.eventIndex]
+                : graph_->getNodeEventValue(nodeIndex_, source.eventIndex))});
       }
     }
     return true;
@@ -221,7 +223,7 @@ namespace {
         const auto* base = binding.dial.get();
         const GenericToolbox::Range* bounds = nullptr;
         if( not compileFormula(model_, dial, base, formulas_, path, binding.settings->eventFormula.get(),
-                               graph_.getNodeEventValues(binding)) ){
+                               &graph_, index) ){
           const auto leaf = classifyCompositeLeaf(base);
           if( not leaf ){
             throw std::runtime_error("Unsupported dial type in backend composite at " + path + ": " + base->getDialTypeName());
@@ -250,6 +252,11 @@ namespace {
         }
         results[index] = emit(instruction, inputs);
       }
+      if( &graph_ == &composite_ ){
+        for( const auto& output : graph_.getOutputs() ){
+          model_.compositeOutputSlots.push_back(results.at(output.nodeIndex));
+        }
+      }
       return results.at(graph_.getOutputIndex());
     };
     std::vector<std::size_t> arguments(program.inputCount);
@@ -261,7 +268,7 @@ namespace {
   }
 
   void buildEngineView(Backends::EngineView& view_, Backends::EngineBindings& bindings_, LikelihoodInterface& likelihoodInterface_,
-                       Backends::NativeDialProgramModel* nativePrograms_) {
+                       Backends::NativeDialProgramModel* nativePrograms_, bool allowCompositeOutputs_) {
     auto& propagation = view_.propagation;
     auto& likelihood = view_.likelihood;
 
@@ -333,7 +340,14 @@ namespace {
         if( not dialIndexMap.emplace(interface, uncompiledDial).second ){ continue; }
         const auto* dial = interface->getDialBaseRef();
         LogThrowIf(dial == nullptr, "Null DialBase while building EngineView.");
-        if( const auto* composite = dynamic_cast<const CompositeDial*>(dial) ){
+        if( const auto* output = dynamic_cast<const CompositeOutputDial*>(dial) ){
+          LogThrowIf(not allowCompositeOutputs_, "Multiple composite outputs currently require the CPU backend.");
+          if( output->getOutput() == 0 ){
+            ++sizes.compositePrograms;
+            sizes.countComposite(output->getGraph());
+          }
+        }
+        else if( const auto* composite = dynamic_cast<const CompositeDial*>(dial) ){
           ++sizes.compositePrograms;
           sizes.countComposite(*composite);
         }
@@ -397,6 +411,7 @@ namespace {
       eventRef.resultIndex = propagation.events.size();
 
       std::vector<std::uint32_t> allDialIndices;
+      const CompositeDial* outputGraph = nullptr;
       for( const auto& dialResponse : cacheEntry.dialResponseCacheList ){
         const auto* interface = dialResponse.dialInterface;
         LogThrowIf(interface == nullptr, "Null DialInterface while building EngineView.");
@@ -435,7 +450,27 @@ namespace {
           dialRef.maxResponse = smoothing.maxResponse - smoothing.maxWidth;
         }
 
-        if( compileFormula(propagation, dialRef, dialBase, formulaPrograms, "Formula") ){}
+        bool newCompositeProgram = true;
+        if( const auto* output = dynamic_cast<const CompositeOutputDial*>(dialBase) ){
+          dialRef.type = Backends::BackendDialType::Composite;
+          const auto& graph = output->getGraph();
+          if( output->getOutput() == 0 ){
+            outputGraph = &graph;
+            const auto firstSlot = propagation.compositeOutputSlots.size();
+            dialRef.compositeProgram = compileComposite(propagation, graph, sizes.compositePayloads, formulaPrograms);
+            const auto programIndex = nativeBuilder ? nativePrograms_->compositeInstances.size() : dialRef.compositeProgram;
+            propagation.compositeOutputGroups.push_back({programIndex, propagation.dials.size(), firstSlot,
+                                                         graph.getOutputs().size()});
+          }
+          else{
+            const auto& group = propagation.compositeOutputGroups.back();
+            LogThrowIf(outputGraph != &graph or propagation.dials.size() != group.firstDial + output->getOutput(),
+                       "Composite output dials must be consecutive and in output order.");
+            dialRef.compositeProgram = group.programIndex;
+            newCompositeProgram = false;
+          }
+        }
+        else if( compileFormula(propagation, dialRef, dialBase, formulaPrograms, "Formula") ){}
         else if( const auto* composite = dynamic_cast<const CompositeDial*>(dialBase) ){
           dialRef.type = Backends::BackendDialType::Composite;
           dialRef.compositeProgram = compileComposite(propagation, *composite, sizes.compositePayloads, formulaPrograms);
@@ -539,7 +574,7 @@ namespace {
         dialRef.payloadSize = propagation.dialPayloads.size() - dialRef.payloadOffset;
         const auto dialIndex = std::uint32_t(propagation.dials.size());
         if( nativeBuilder ){
-          if( dialRef.type == Backends::BackendDialType::Composite ){
+          if( dialRef.type == Backends::BackendDialType::Composite and newCompositeProgram ){
             dialRef.compositeProgram = nativePrograms_->compositeInstances.size();
             nativeBuilder->addComposite(propagation.compositePrograms.front());
             propagation.compositePrograms.clear();
@@ -677,8 +712,9 @@ void Backends::EngineLayout::clear() {
   bindings.clear();
 }
 
-void Backends::EngineLayout::build(LikelihoodInterface& likelihoodInterface_, NativeDialProgramModel* nativePrograms_) {
+void Backends::EngineLayout::build(LikelihoodInterface& likelihoodInterface_, NativeDialProgramModel* nativePrograms_,
+                                   bool allowCompositeOutputs_) {
   clear();
   bindings.build(likelihoodInterface_);
-  buildEngineView(view, bindings, likelihoodInterface_, nativePrograms_);
+  buildEngineView(view, bindings, likelihoodInterface_, nativePrograms_, allowCompositeOutputs_);
 }

@@ -46,6 +46,13 @@ namespace Backends {
     std::vector<double> nominalVariances{};
   };
 
+  struct CompositeOutputGroup {
+    std::size_t programIndex;
+    std::size_t firstDial;
+    std::size_t firstSlot;
+    std::size_t outputCount;
+  };
+
   struct PropagationView {
     std::vector<EventView> events{};
     // Hot reweight data, indexed by EventView::resultIndex. Stored only once.
@@ -58,6 +65,8 @@ namespace Backends {
     std::vector<BackendDialInputDescriptor> dialInputs{};
     std::vector<double> dialPayloads{};
     std::vector<CompositeProgram> compositePrograms{};
+    std::vector<CompositeOutputGroup> compositeOutputGroups{};
+    std::vector<std::size_t> compositeOutputSlots{};
     std::vector<CompositeInstruction> compositeInstructions{};
     std::vector<BackendDialInputDescriptor> compositeInputs{};
     std::vector<FormulaProgram> formulaPrograms{};
@@ -91,6 +100,8 @@ namespace Backends {
       dialInputs.clear();
       dialPayloads.clear();
       compositePrograms.clear();
+      compositeOutputGroups.clear();
+      compositeOutputSlots.clear();
       compositeInstructions.clear();
       compositeInputs.clear();
       formulaPrograms.clear();

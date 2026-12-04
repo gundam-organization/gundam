@@ -89,11 +89,11 @@ namespace Backends {
     value = Operations::fastFormula(model_, third.dial, readThird);
     return Semantics::clampDialResponse(root_, Semantics::clampDialResponse(third.dial, value));
   }
-  template<typename Operations, typename Model, typename Root>
+  template<typename Operations, bool AllowChain = true, typename Model, typename Root>
   GUNDAM_BACKEND_FORCE_INLINE GUNDAM_BACKEND_HOST_DEVICE
   double evaluateNativeComposite(const Model& model_, const Root& root_,
       const double* parameters_, double* scratch_, double* formulaScratch_) {
-    if constexpr( Operations::packed ){
+    if constexpr( Operations::packed and AllowChain ){
       if( Operations::program(model_, root_).isChain ){
         return evaluateNativeCompositeChain<Operations>(model_, root_, parameters_);
       }

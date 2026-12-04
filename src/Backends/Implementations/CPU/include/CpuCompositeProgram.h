@@ -84,10 +84,10 @@ namespace Backends {
       }
     };
   }
-  template<typename Root>
+  template<bool AllowChain = true, typename Root>
   inline double evaluatePackedComposite(const NativeDialProgramModel& model_, const Root& root_,
       const double* parameters_, double* scratch_, double* formulaScratch_) {
-    return evaluateNativeComposite<Detail::CpuPackedCompositeOperations>(model_, root_, parameters_, scratch_, formulaScratch_);
+    return evaluateNativeComposite<Detail::CpuPackedCompositeOperations, AllowChain>(model_, root_, parameters_, scratch_, formulaScratch_);
   }
   template<typename Root>
   inline double evaluatePackedFormula(const NativeDialProgramModel& model_, const Root& dial_,

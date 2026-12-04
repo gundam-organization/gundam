@@ -177,7 +177,7 @@ namespace {
   }
 
   DialGradient compositeGradient(const Backends::PropagationView& model_, const Backends::BackendDialDescriptor& root_,
-                                 const double* parameters_) {
+                                 const double* parameters_, const std::size_t* outputSlot_) {
     using namespace Backends;
     const auto& program = model_.compositePrograms.at(root_.compositeProgram);
     std::vector<double> values(program.scratchSize()), adjoints(program.scratchSize());
@@ -191,8 +191,9 @@ namespace {
       nodes.push_back(nodeGradient(model_, dial, model_.compositeInputs.data()+dial.firstInput, values.data()));
       values[program.inputCount+i] = nodes.back().value;
     }
-    const double raw = values.at(program.outputSlot);
-    adjoints[program.outputSlot] = Semantics::dialResponseSlope(root_, raw);
+    const auto outputSlot = outputSlot_ == nullptr ? program.outputSlot : *outputSlot_;
+    const double raw = values.at(outputSlot);
+    adjoints[outputSlot] = Semantics::dialResponseSlope(root_, raw);
     for( std::size_t i = program.instructionCount; i-- > 0; ){
       const auto& dial = model_.compositeInstructions[program.firstInstruction+i].dial;
       const double scale = adjoints[program.inputCount+i];
@@ -319,8 +320,11 @@ std::vector<double> Backends::CpuBackend::getLikelihoodGradient(const Propagatio
       }
     }
     else {
+      const auto* group = dial.type == BackendDialType::Composite ? getCompositeOutputGroup(dial.compositeProgram) : nullptr;
+      const auto* outputSlot = group == nullptr ? nullptr
+          : &model.compositeOutputSlots.at(group->firstSlot + i - group->firstDial);
       auto result = dial.type == BackendDialType::Composite
-          ? compositeGradient(model, dial, _lastParameterValues_.data())
+          ? compositeGradient(model, dial, _lastParameterValues_.data(), outputSlot)
           : nodeGradient(model, dial, model.dialInputs.data()+dial.firstInput, _lastParameterValues_.data());
       responses[i] = _isCachedDial_[i] ? _cachedDialResponses_[i] : result.value;
       derivatives[i] = std::move(result.slopes);
