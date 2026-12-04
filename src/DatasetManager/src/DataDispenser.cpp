@@ -1335,7 +1335,7 @@ public:
     if( usesGrid() ){
       size_t cell{0};
       for( const auto& axis : _gridAxes_ ){
-        const double value = variables_.getDouble(axis.variableIndex);
+        const double value = variables_.getVarList()[axis.variableIndex].getVarAsDouble();
         if( std::isnan(value) ){ return variables_.findBinIndex(_bins_); }
         const int interval = axis.findInterval(value);
         if( interval < 0 ){ return -1; }
@@ -1345,7 +1345,7 @@ public:
     }
 
     if( not isIndexed() ){ return variables_.findBinIndex(_bins_); }
-    const double value = variables_.getDouble(_sliceAxis_.variableIndex);
+    const double value = variables_.getVarList()[_sliceAxis_.variableIndex].getVarAsDouble();
     if( std::isnan(value) ){ return variables_.findBinIndex(_bins_); }
     const int slice = _sliceAxis_.findInterval(value);
     if( slice < 0 ){ return -1; }
