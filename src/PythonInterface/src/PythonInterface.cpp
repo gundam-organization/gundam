@@ -37,6 +37,7 @@
 #include "GenericToolbox.Fs.h"
 #include "GenericToolbox.Os.h"
 #include "GenericToolbox.Root.h"
+#include "GenericToolbox.Utils.h"
 
 #include "Logger.h"
 
@@ -105,6 +106,7 @@ void flushOutput(){
 
 
 PYBIND11_MODULE(GUNDAM, module) {
+  GenericToolbox::TablePrinter::setDefaultMaxLineWidth(0);
   module.doc() = "GUNDAM engine interface for python";
   module.attr("__version__") = GundamUtils::getVersionFullStr();
 

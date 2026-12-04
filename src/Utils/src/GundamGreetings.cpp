@@ -7,12 +7,14 @@
 
 #include "GenericToolbox.Os.h"
 #include "GenericToolbox.String.h"
+#include "GenericToolbox.Utils.h"
 #include "Logger.h"
 
 #include <sstream>
 
 
 void GundamGreetings::hello() {
+  GenericToolbox::TablePrinter::setDefaultMaxLineWidth(0);
   std::stringstream ss;
   ss << "Welcome to GUNDAM "
      << (_appName_.empty() ? GenericToolbox::getExecutableName() : _appName_)
