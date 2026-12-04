@@ -1,5 +1,6 @@
 #include "EventVariableResponseCache.h"
 #include "EventDialCache.h"
+#include "CompositeDial.h"
 #include "DialCollection.h"
 #include "DialInputBuffer.h"
 #include "SampleSet.h"
@@ -7,6 +8,20 @@
 #include "GenericToolbox.Thread.h"
 #include "GenericToolbox.Utils.h"
 #include "Logger.h"
+
+namespace {
+  template<typename Callback>
+  void forEachTarget(const DialCollection& collection_, Callback callback_){
+    if( not collection_.isEnabled() or collection_.isCompositeNode() ){ return; }
+    if( not collection_.getApplyToVariable().empty() ){ callback_(collection_.getApplyToVariable()); }
+    if( collection_.getDialInterfaceList().empty() ){ return; }
+    const auto* graph = dynamic_cast<const CompositeDial*>(collection_.getDialInterfaceList().front().getDialBaseRef());
+    if( graph == nullptr ){ return; }
+    for( const auto& output : graph->getOutputs() ){
+      if( not output.variable.empty() ){ callback_(output.variable); }
+    }
+  }
+}
 
 void EventVariableResponseCache::invalidate(){
   _variableStateValid_ = false;
@@ -17,28 +32,31 @@ void EventVariableResponseCache::prepare(SampleSet& sampleSet_, const std::vecto
   auto& samples = sampleSet_.getSampleList();
   _variableDialBinningSamples_.resize(samples.size(), false);
   for( const auto& collection : collections_ ){
-    if( not collection.isEnabled() or collection.getApplyToVariable().empty() ){ continue; }
-    GenericToolbox::addIfNotInVector(collection.getApplyToVariable(), sampleSet_.getEventVariableNameList());
-    for( size_t iSample = 0 ; iSample < samples.size() ; ++iSample ){
-      auto& sample = samples[iSample];
-      for( const auto& context : sample.getHistogram().getBinContextList() ){
-        for( const auto& edges : context.bin.getEdgesList() ){
-          if( edges.varName == collection.getApplyToVariable() and not sample.isUseDynamicBinning() ){
-            LogInfo << "Enabling dynamic binning for sample \"" << sample.getName()
-                    << "\": dial targets variable \"" << edges.varName << "\"." << std::endl;
-            sample.setUseDynamicBinning(true);
-            _variableDialBinningSamples_[iSample] = true;
+    forEachTarget(collection, [&](const std::string& variable){
+      GenericToolbox::addIfNotInVector(variable, sampleSet_.getEventVariableNameList());
+      for( size_t iSample = 0 ; iSample < samples.size() ; ++iSample ){
+        auto& sample = samples[iSample];
+        for( const auto& context : sample.getHistogram().getBinContextList() ){
+          for( const auto& edges : context.bin.getEdgesList() ){
+            if( edges.varName == variable and not sample.isUseDynamicBinning() ){
+              LogInfo << "Enabling dynamic binning for sample \"" << sample.getName()
+                      << "\": dial targets variable \"" << edges.varName << "\"." << std::endl;
+              sample.setUseDynamicBinning(true);
+              _variableDialBinningSamples_[iSample] = true;
+            }
           }
         }
       }
-    }
+    });
   }
 }
 
 void EventVariableResponseCache::build(std::vector<DialCollection>& collections_){
   invalidate();
   for( auto& collection : collections_ ){
-    if( not collection.isEnabled() or collection.getApplyToVariable().empty() ){ continue; }
+    bool hasTarget = false;
+    forEachTarget(collection, [&](const std::string&){ hasTarget = true; });
+    if( not hasTarget ){ continue; }
     for( const auto& buffer : collection.getDialInputBufferList() ){
       _variableInputRevisions_.emplace_back(&buffer, buffer.getRevision());
     }
