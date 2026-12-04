@@ -20,6 +20,10 @@
 #include "GundamOutputManager.h"
 #include "GundamUtils.h"
 
+#ifdef GUNDAM_USING_CACHE_MANAGER
+#include "CacheManager.h"
+#endif
+
 #include "GenericToolbox.Fs.h"
 #include "GenericToolbox.Os.h"
 #include "GenericToolbox.Root.h"
@@ -92,9 +96,15 @@ void flushOutput(){
 
 PYBIND11_MODULE(GUNDAM, module) {
   module.doc() = "GUNDAM engine interface for python";
+  module.attr("__version__") = GundamUtils::getVersionFullStr();
 
   // GundamGlobals namespace
   module.def("setNumberOfThreads", &GundamGlobals::setNumberOfThreads, "Set the number of threads for Gundam");
+  module.def("disableLegacyCacheManager", []{
+#ifdef GUNDAM_USING_CACHE_MANAGER
+    Cache::Manager::SetIsEnabled(false);
+#endif
+  }, "Disable the legacy accelerator cache before initializing the fitter.");
   module.def("setLightOutputMode", &GundamGlobals::setLightOutputMode, "Reduce the amount of outputs in the root files");
   module.def("setIsDebug", &GundamGlobals::setIsDebug, "Enables debug printouts");
   module.def("setRuntimeWorkingDirectory", &setRuntimeWorkingDirectory,
@@ -317,6 +327,7 @@ PYBIND11_MODULE(GUNDAM, module) {
   pybind11::bind_vector<std::vector<EventDialCache::CacheEntry>>(module, "EventDialCacheEntryList");
 
   pybind11::class_<EventDialCache>(module, "EventDialCache")
+  .def("hasVariableResponses", &EventDialCache::hasVariableResponses)
   .def("getCacheMemorySize", &EventDialCache::getCacheMemorySize,
        "Allocated bytes in cache vector buffers; excludes events, dial objects and allocator overhead.")
   .def("getFillIndex", &EventDialCache::getFillIndex)
@@ -327,6 +338,13 @@ PYBIND11_MODULE(GUNDAM, module) {
   .def("getName", &Parameter::getName)
   .def("getFullTitle", &Parameter::getFullTitle)
   .def("isEnabled", &Parameter::isEnabled)
+  .def("isFixed", &Parameter::isFixed)
+  .def("isPenaltyDisabled", &Parameter::isPenaltyDisabled)
+  .def("isInDomain", &Parameter::isInDomain, pybind11::arg("value"), pybind11::arg("verbose") = false)
+  .def("isValidValue", &Parameter::isValidValue)
+  .def("toNormalizedValue", [](const Parameter& this_, double value_){
+    return ParameterSet::toNormalizedParValue(value_, this_);
+  }, pybind11::arg("value"))
   .def("isFree", &Parameter::isFree)
   .def("getStepSize", &Parameter::getStepSize)
   .def("getPriorValue", &Parameter::getPriorValue)
@@ -357,10 +375,12 @@ PYBIND11_MODULE(GUNDAM, module) {
 
   pybind11::class_<ParameterSet>(module, "ParameterSet")
   .def(pybind11::init())
+  .def("isEnabled", &ParameterSet::isEnabled)
   .def("isEnableEigenDecomp", &ParameterSet::isEnableEigenDecomp)
   .def("getName", &ParameterSet::getName)
   .def("getParameterList", pybind11::overload_cast<>(&ParameterSet::getParameterList), pybind11::return_value_policy::reference_internal)
   .def("getEigenParameterList", pybind11::overload_cast<>(&ParameterSet::getEigenParameterList), pybind11::return_value_policy::reference_internal)
+  .def("getEffectiveParameterList", pybind11::overload_cast<>(&ParameterSet::getEffectiveParameterList), pybind11::return_value_policy::reference_internal)
   .def("getPriorCorrelationMatrix", pybind11::overload_cast<>(&ParameterSet::getPriorCorrelationMatrix, pybind11::const_))
   .def("getPriorCovarianceMatrix", pybind11::overload_cast<>(&ParameterSet::generatePriorCovarianceMatrix, pybind11::const_))
   .def("getPriorFullCovarianceMatrix", pybind11::overload_cast<>(&ParameterSet::getPriorFullCovarianceMatrix, pybind11::const_))
@@ -473,10 +493,21 @@ PYBIND11_MODULE(GUNDAM, module) {
   .def("empty", &SampleSet::empty)
   .def("getNbOfEvents", &SampleSet::getNbOfEvents)
   .def("getSampleBreakdown", &SampleSet::getSampleBreakdown)
+  .def("copyHistBinContentFrom", &SampleSet::copyHistBinContentFrom)
   ;
 
   pybind11::class_<Propagator>(module, "Propagator")
   .def(pybind11::init())
+  .def("setIThrow", &Propagator::setIThrow)
+  .def("getIThrow", &Propagator::getIThrow)
+  .def("propagateParameters", &Propagator::propagateParameters)
+  .def("getCpuPropagationTimings", [](const Propagator& this_){
+    pybind11::dict timings;
+    timings["dialUpdateSeconds"] = this_.getDialManager().getUpdateTimer().eval().count();
+    timings["reweightSeconds"] = this_.reweightTimer.eval().count();
+    timings["histogramFillSeconds"] = this_.refillHistogramTimer.eval().count();
+    return timings;
+  }, "Return original CPU stage times in seconds, averaged over the last ten propagations.")
   .def("throwToyParameters", &Propagator::throwToyParameters, pybind11::call_guard<pybind11::gil_scoped_release>())
   .def("throwStatErrors", &Propagator::throwStatErrors, pybind11::call_guard<pybind11::gil_scoped_release>())
   .def("updateEventSampleBinning", &Propagator::updateEventSampleBinning,
@@ -585,6 +616,7 @@ PYBIND11_MODULE(GUNDAM, module) {
 
   // no CTOR here
   pybind11::class_<MinimizerBase>(module, "MinimizerBase")
+  .def("useNormalizedFitSpace", &MinimizerBase::useNormalizedFitSpace)
   .def("isRootMinimizer", [](const MinimizerBase& this_){
     return dynamic_cast<const RootMinimizer*>(&this_) != nullptr;
   })
@@ -603,6 +635,9 @@ PYBIND11_MODULE(GUNDAM, module) {
   .def("getMinimizerFitParameterPtr", pybind11::overload_cast<>(&MinimizerBase::getMinimizerFitParameterPtr),
        pybind11::return_value_policy::reference_internal)
   .def("evalFit", [](MinimizerBase& this_, const std::vector<double>& parArray_){
+    if( parArray_.size() != this_.getMinimizerFitParameterPtr().size() ){
+      throw pybind11::value_error("Fit point dimension does not match the fit parameter count.");
+    }
     return this_.evalFit(parArray_.data());
   }, pybind11::arg("parArray"))
   .def("evalFitGradientAt", [](MinimizerBase& this_, const std::vector<double>& parameters_){
@@ -615,11 +650,13 @@ PYBIND11_MODULE(GUNDAM, module) {
   }, pybind11::arg("parameters"))
   .def("evalFitGradient", &MinimizerBase::evalFitGradient)
   .def("getGradient", &MinimizerBase::getGradient, pybind11::return_value_policy::reference_internal)
-  .def("getMinimizerFitParameterList", pybind11::overload_cast<>(&MinimizerBase::getMinimizerFitParameterList), pybind11::return_value_policy::reference)
+  .def("getMinimizerFitParameterList", pybind11::overload_cast<>(&MinimizerBase::getMinimizerFitParameterPtr),
+       pybind11::return_value_policy::reference_internal)
   ;
 
   pybind11::class_<RootMinimizer, MinimizerBase>(module, "RootMinimizer")
-  .def("getFunctionPrecision", &RootMinimizer::getFunctionPrecision)
+  .def("getNbFunctionCalls", &RootMinimizer::getNbFunctionCalls)
+  .def("getEdm", &RootMinimizer::getEdm)
   .def("updateFitParameterSettings", &RootMinimizer::updateFitParameterSettings)
   .def("getFunctionPrecision", &RootMinimizer::getFunctionPrecision)
   .def("isUsingAnalyticGradient", &RootMinimizer::isUsingAnalyticGradient)
@@ -654,5 +691,6 @@ PYBIND11_MODULE(GUNDAM, module) {
   .def("getLikelihoodInterface", pybind11::overload_cast<>(&FitterEngine::getLikelihoodInterface), pybind11::return_value_policy::reference)
   .def("getParameterScanner", pybind11::overload_cast<>(&FitterEngine::getParameterScanner), pybind11::return_value_policy::reference)
   .def("getTFilePath", &FitterEngine::getTFilePath)
+  .def("evaluateLikelihood", &FitterEngine::evaluateLikelihood)
   ;
 }

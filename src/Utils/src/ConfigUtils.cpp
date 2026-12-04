@@ -344,7 +344,7 @@ namespace ConfigUtils {
 
   void ConfigBuilder::override( const JsonType& overrideConfig_ ){
     LogScopeIndent;
-    LogWarning << GenericToolbox::Json::applyOverrides(_config_, overrideConfig_);
+    LogNotice << GenericToolbox::Json::applyOverrides(_config_, overrideConfig_);
   }
   void ConfigBuilder::override( const std::string& filePath_ ){
     LogInfo << "Overriding config with \"" << filePath_ << "\"" << std::endl;
@@ -372,14 +372,14 @@ namespace ConfigUtils {
     //
 
     std::vector<std::string> split = GenericToolbox::splitString( flattenEntry_,"=" );
-    LogWarning << "Override " << split[0] << " with " << split[1]
+    LogNotice << "Override " << split[0] << " with " << split[1]
                << std::endl;
     JsonType flat = _config_.flatten();
-    LogWarning << "    Original value: " << flat.at(split[0])
+    LogNotice << "    Original value: " << flat.at(split[0])
                << std::endl;
     if (flat.at(split[0]).is_string()) flat.at(split[0]) = split[1];
     else flat.at(split[0]) = JsonType::parse(split[1]);
-    LogWarning << "         New value: " << flat.at(split[0])
+    LogNotice << "         New value: " << flat.at(split[0])
                << std::endl;
     _config_ = flat.unflatten();
   }
@@ -485,7 +485,7 @@ namespace ConfigUtils {
               LogError << _parentPath_ << ": found unmatching values for field \"" << collision.first->name << "\". Make sure they have the same value." << std::endl;
             }
             else{
-              LogAlertIf(doShowWarning(collision.first->name+":COLLISION")) << _parentPath_ << ": field \"" << collision.first->name << "\" has collisions with different keys: " << GenericToolbox::toString(collision.second) << std::endl;
+              LogWarningIf(doShowWarning(collision.first->name+":COLLISION")) << _parentPath_ << ": field \"" << collision.first->name << "\" has collisions with different keys: " << GenericToolbox::toString(collision.second) << std::endl;
             }
           }
         }
@@ -506,10 +506,10 @@ namespace ConfigUtils {
       }
       if( not invalidKeyList.empty() ){
         for( auto& invalidKey : invalidKeyList ){
-          LogAlert << _parentPath_ << ": key \"" << invalidKey << "\" has an invalid name. It won't be recognized by GUNDAM." << std::endl;
+          LogWarning << _parentPath_ << ": key \"" << invalidKey << "\" has an invalid name. It won't be recognized by GUNDAM." << std::endl;
 #ifdef DEBUG_BUILD
-          LogWarning << "Possible missing key declaration: " << invalidKey << std::endl;
-          LogWarning << "BackTrace: " << std::endl
+          LogNotice << "Possible missing key declaration: " << invalidKey << std::endl;
+          LogNotice << "BackTrace: " << std::endl
                      << GundamUtils::Backtrace << std::endl;
 #endif
         }
@@ -523,7 +523,7 @@ namespace ConfigUtils {
         for( auto& altKeyName : field.altNameList ){
           if( getJsonEntry(altKeyName) == nullptr ){ continue; }
           if( doShowWarning(altKeyName+":RENAMED") ) {
-            LogWarning << _parentPath_ << ": key \"" << altKeyName << "\" has been renamed. Use \"" << field.name << "\" instead." << std::endl;
+            LogNotice << _parentPath_ << ": key \"" << altKeyName << "\" has been renamed. Use \"" << field.name << "\" instead." << std::endl;
           }
         }
       }
@@ -534,7 +534,7 @@ namespace ConfigUtils {
       for( auto& field : _fieldDefinitionList_ ) {
         if( not hasField(field.name) ){ continue; }
         if( field.isRelocated() and doShowWarning(field.name+":RELOCATED") ){
-          LogAlert << _parentPath_ << ": field \"" << field.name << "\" should be moved to: " << field.message << std::endl;
+          LogWarning << _parentPath_ << ": field \"" << field.name << "\" should be moved to: " << field.message << std::endl;
         }
       }
     }
@@ -604,7 +604,7 @@ namespace ConfigUtils {
 
     if( not unusedKeyList.empty() ){
       for( auto& unusedKey : unusedKeyList ){
-        LogAlert << _parentPath_ << ": key \"" << unusedKey << "\" was ignored while parsing config. Is is context dependent option?" << std::endl;
+        LogWarning << _parentPath_ << ": key \"" << unusedKey << "\" was ignored while parsing config. Is is context dependent option?" << std::endl;
       }
     }
   }

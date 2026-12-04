@@ -178,7 +178,7 @@ void DialCollection::configureImpl() {
   if     ( initializeNormDialsWithParBinning() ){}
   else if( initializeDialsWithDefinition() ){}
   else {
-    LogAlert << std::endl << "No valid definition for DialCollection. Disabling." << std::endl;
+    LogWarning << std::endl << "No valid definition for DialCollection. Disabling." << std::endl;
     _isEnabled_ = false;
   }
 
@@ -627,7 +627,7 @@ void DialCollection::readResponseSupervisorConfig(const ConfigReader& config_){
   for( const auto& entry : {std::make_pair("minDialResponse", "min"),
                            std::make_pair("maxDialResponse", "max")} ){
     if( not config_.hasField(entry.first) ){ continue; }
-    LogWarning << config_.getParentPath() << ": key \"" << config_.getConfigEntry(entry.first).first
+    LogNotice << config_.getParentPath() << ": key \"" << config_.getConfigEntry(entry.first).first
                << "\" is deprecated. Use \"dialResponseLimits\" with \"" << entry.second << "\" instead. "
                << "Existing configurations remain supported." << std::endl;
   }
@@ -1244,7 +1244,7 @@ bool DialCollection::initializeBinnedDials(const ConfigReader& dialsDefinition) 
     }
 
       if( not excludedBins.empty() ){
-      LogWarning << "Removing " << excludedBins.size() << " null dials out of " << nBins << " / " << 100*double(excludedBins.size())/double(nBins) << "%... (--debug for more info)" << std::endl;
+      LogNotice << "Removing " << excludedBins.size() << " null dials out of " << nBins << " / " << 100*double(excludedBins.size())/double(nBins) << "%... (--debug for more info)" << std::endl;
       for( int iBin = nBins ; iBin >= 0 ; iBin-- ){
         if( GenericToolbox::doesElementIsInVector(iBin, excludedBins) ){
           _dialBinSet_.getBinList().erase(_dialBinSet_.getBinList().begin() + iBin);
@@ -1264,7 +1264,7 @@ bool DialCollection::initializeBinnedDials(const ConfigReader& dialsDefinition) 
       // Preserve the historical choice based on dialType.
       if( _dialType_ == DialType::Spline ){ branchName = "Spline"; }
       if( _dialType_ == DialType::Graph ){ branchName = "Graph"; }
-      LogWarning << "Implicit binned dial branch selection is deprecated for " << getTitle()
+      LogNotice << "Implicit binned dial branch selection is deprecated for " << getTitle()
                  << ". Set dialsBranch explicitly (legacy branch: " << branchName
                  << "), or use file:tree:branch in binnedDialsPath." << std::endl;
     }
@@ -1686,8 +1686,17 @@ std::unique_ptr<DialBase> DialCollection::makeSplineDial(const TObject* src_) co
     unif >> uniformityTolerance;
   }
 
-  auto splinePointList = DialUtils::getPointList(src_);
-  checkDialPointList(splinePointList);
+  // With a definition range, extract graph coordinates before constructing
+  // a spline so discarded knots never influence the derivatives.
+  const auto* graph = _definitionRange_.hasBound() and src_->InheritsFrom(TGraph::Class())
+      ? static_cast<const TGraph*>(src_) : nullptr;
+  const bool buildSlopesFromKnots = graph != nullptr;
+  auto splinePointList = buildSlopesFromKnots ? DialUtils::getPointListNoSlope(graph) : DialUtils::getPointList(src_);
+  if( buildSlopesFromKnots and std::any_of(splinePointList.begin(), splinePointList.end(),
+        [](const auto& point){ return not std::isfinite(point.x) or not std::isfinite(point.y); }) ){
+    return nullptr;
+  }
+  const bool responsesChanged = checkDialPointList(splinePointList);
 
   std::unique_ptr<DialBase> out;
 
@@ -1697,12 +1706,17 @@ std::unique_ptr<DialBase> DialCollection::makeSplineDial(const TObject* src_) co
   }
 
   ////////////////////////////////////////////////////////////////
-  // Check if the spline slope calculation should be updated.  The slopes for
-  // not-a-knot and natural splines are calculated by FillFromGraph and
-  // FillFromSpoline using ROOT code.  That means we need to fill in the
-  // slopes for the other types ("catmull-rom", "akima")
+  // Compute slopes from the final knots when they were not read from ROOT
+  // or when the response limits changed the ordinates.
   if     ( splType == "catmull-rom" ){ DialUtils::fillCatmullRomSlopes(splinePointList); }
   else if( splType == "akima" ){ DialUtils::fillAkimaSlopes(splinePointList); }
+  else if( splType != "ROOT" and (buildSlopesFromKnots or responsesChanged) ){
+    const auto spline = DialUtils::buildTSpline3(splinePointList);
+    for( auto& point : splinePointList ){
+      point.slope = spline.Derivative(point.x);
+      if( not std::isfinite(point.slope) ){ return nullptr; }
+    }
+  }
 
   ///////////////////////////////////////////////////////////
   // Create the right kind low level spline class base on all of the previous
@@ -1838,7 +1852,7 @@ std::unique_ptr<DialBase> DialCollection::makeSurfaceDial(const TObject* src_) c
   return dialBase;
 }
 
-void DialCollection::checkDialPointList(std::vector<DialUtils::DialPoint>& pointList_) const{
+bool DialCollection::checkDialPointList(std::vector<DialUtils::DialPoint>& pointList_) const{
 
   if( _definitionRange_.hasBound() and not std::all_of(pointList_.begin(), pointList_.end(), [&](DialUtils::DialPoint dialPoint){ return _definitionRange_.isInBounds(dialPoint.x); }) ){
     auto temp{pointList_}; temp.clear();
@@ -1854,22 +1868,17 @@ void DialCollection::checkDialPointList(std::vector<DialUtils::DialPoint>& point
       return a_.x < b_.x; // a goes first?
     });
 
+  bool responsesChanged{false};
   if( _knotResponseLimits_.hasBound() ){
-    bool knotsChanged{false};
     for( auto& point : pointList_ ){
       if( _knotResponseLimits_.isBelowMin(point.y) ){
         point.y = _knotResponseLimits_.min;
-        knotsChanged = true;
+        responsesChanged = true;
       }
       if( _knotResponseLimits_.isAboveMax(point.y) ){
         point.y = _knotResponseLimits_.max;
-        knotsChanged = true;
+        responsesChanged = true;
       }
-    }
-    if( knotsChanged and _dialType_ == DialType::Spline and pointList_.size() > 1 ){
-      // Rebuild the slopes from the bounded knots before choosing a spline type.
-      auto spline = DialUtils::buildTSpline3(pointList_);
-      for( auto& point : pointList_ ){ point.slope = spline.Derivative(point.x); }
     }
   }
 
@@ -1878,6 +1887,7 @@ void DialCollection::checkDialPointList(std::vector<DialUtils::DialPoint>& point
     LogExit("_mirrorDefinitionRange_ not implemented yet.");
   }
 
+  return responsesChanged;
 }
 bool DialCollection::makeDialShortCircuit(const std::vector<DialUtils::DialPoint>& pointList_, std::unique_ptr<DialBase>& dial_) const{
   dial_ = nullptr;

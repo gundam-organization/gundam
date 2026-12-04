@@ -198,7 +198,7 @@ void ParameterSet::processCovarianceMatrix(){
     // Warn if using eigen decomposition with bounded parameters.
     for( auto& par : _correlatedParameterList_ ){
       if( par->getParameterLimits().isUnbounded() ){ continue; }
-      LogAlert << "Undefined behavior: Eigen-decomposition of a bounded parameter: "
+      LogWarning << "Undefined behavior: Eigen-decomposition of a bounded parameter: "
                  << par->getFullTitle()
                  << std::endl;
       ++configWarnings;
@@ -215,7 +215,7 @@ void ParameterSet::processCovarianceMatrix(){
   }
 
   if (configWarnings > 0) {
-    LogWarning << "Undefined behavior: Using bounded parameters with eigendecomposition"
+    LogNotice << "Undefined behavior: Using bounded parameters with eigendecomposition"
              << std::endl;
     if ( not _allowEigenDecompWithBounds_ ) {
       LogError << "Eigendecomposition not allowed with parameter bounds"
@@ -297,7 +297,7 @@ void ParameterSet::processCovarianceMatrix(){
 
     _eigenParameterList_.resize(_nCorrelatedParams_, Parameter(this));
 
-    LogAlertIf(_nCorrelatedParams_ > 1000) << "Decomposing matrix with " << _nCorrelatedParams_ << " dim might take a while..." << std::endl;
+    LogWarningIf(_nCorrelatedParams_ > 1000) << "Decomposing matrix with " << _nCorrelatedParams_ << " dim might take a while..." << std::endl;
 
     auto covMatrix = generatePriorCovarianceMatrix();
     _eigenDecomp_     = std::make_shared<TMatrixDSymEigen>(*covMatrix);
@@ -315,7 +315,7 @@ void ParameterSet::processCovarianceMatrix(){
       for( int iEigen = 0; iEigen < _eigenValues_->GetNrows(); iEigen++ ){
         double rat = (*_eigenValues_)[iEigen]/_eigenValues_->Max();
         if( rat < _eigenSvdThreshold_ ){
-          LogAlert << "Eigenvalue " << iEigen
+          LogWarning << "Eigenvalue " << iEigen
                    << " below eigenSvdThreshold:"
                    << " Eigenvalue: " << (*_eigenValues_)[iEigen]
                    << "/" << _eigenValues_->Max()
@@ -326,7 +326,7 @@ void ParameterSet::processCovarianceMatrix(){
         }
       }
       if (removed > 0) {
-        LogAlert << "Eigen values below the threshold(" << _eigenSvdThreshold_
+        LogWarning << "Eigen values below the threshold(" << _eigenSvdThreshold_
                  << "): " << removed << " and set to zero."
                  << std::endl;
       }
@@ -370,7 +370,7 @@ void ParameterSet::processCovarianceMatrix(){
         // check the current matrix conditioning
         // ruled out values have been set to 0
         if( (*_eigenValues_)[iEigen] <= 0 ){
-          LogAlert << "Keeping " << iEigen << " positive eigen values."
+          LogWarning << "Keeping " << iEigen << " positive eigen values."
                    << std::endl;
           break; // as they are in decreasing order
         }
@@ -570,13 +570,13 @@ void ParameterSet::throwParameters(bool rethrowIfNotInPhysical_, double gain_){
               double aMax = par.getThrowLimits().max;
               if (not std::isfinite(aMin)) {
                 aMin = par.getPriorValue() - gain_*par.getStepSize();
-                LogWarning << "Free parameter " << par.getName()
+                LogNotice << "Free parameter " << par.getName()
                          << " thrown without lower bound (new: " << aMin << ")"
                          << std::endl;
               }
               if (not std::isfinite(aMax)) {
                 aMax = par.getPriorValue() + gain_*par.getStepSize();
-                LogWarning << "Free parameter " << par.getName()
+                LogNotice << "Free parameter " << par.getName()
                          << " thrown without upper bound (new: " << aMax << ")"
                          << std::endl;
               }
@@ -601,13 +601,13 @@ void ParameterSet::throwParameters(bool rethrowIfNotInPhysical_, double gain_){
             }
             if( not par.getThrowLimits().isInBounds(par.getThrowValue()) ){
               nThrowsOutOfBounds++;
-              LogWarning << par.getTitle() << " was thrown out of limits: "
+              LogNotice << par.getTitle() << " was thrown out of limits: "
                        << par.getThrowValue() << " -> " << par.getThrowLimits() << std::endl;
             }
           }
 
           if( nThrowsOutOfBounds != 0 ){
-            LogAlert << nThrowsOutOfBounds << " parameter were found out of set limits."
+            LogWarning << nThrowsOutOfBounds << " parameter were found out of set limits."
             << " Rethrowing \"" << this->getName() << "\"... try #" << nTries+1 << std::endl;
             continue;
           }
@@ -682,7 +682,7 @@ void ParameterSet::throwParameters(bool rethrowIfNotInPhysical_, double gain_){
     // "covariance matrices", even if they are not positive definite (ouch),
     // so it provides an alternative to Cholesky decomposition, but is not the
     // best throwing method.
-    LogAlert << "Throwing parameters for " << _name_
+    LogWarning << "Throwing parameters for " << _name_
              << " using alternate generator: Eigen Decomposition Generator"
              << std::endl;
 
@@ -702,14 +702,14 @@ void ParameterSet::throwParameters(bool rethrowIfNotInPhysical_, double gain_){
         for( auto& par : this->getEffectiveParameterList() ){
           if( not par.getParameterLimits().isInBounds(par.getParameterValue()) ) {
             throwIsValid = false;
-            LogAlert << "Thrown value not within limits -> "
+            LogWarning << "Thrown value not within limits -> "
                      << par.getParameterValue()
                      << par.getSummary() << std::endl;
           }
         }
 
         if( not throwIsValid ){
-          LogAlert << "Rethrowing \"" << this->getName() << "\"... try #" << nTries+1 << std::endl;
+          LogWarning << "Rethrowing \"" << this->getName() << "\"... try #" << nTries+1 << std::endl;
           nTries++;
           continue;
         }
@@ -895,7 +895,7 @@ void ParameterSet::injectParameterValues(const JsonType& config_){
     for( size_t iPar = 0 ; iPar < this->getNbParameters() ; iPar++ ) {
 
       if( not this->getParameterList()[iPar].isEnabled() ){
-        LogAlert << "NOT injecting \"" << this->getParameterList()[iPar].getFullTitle() << "\" as it is disabled." << std::endl;
+        LogWarning << "NOT injecting \"" << this->getParameterList()[iPar].getFullTitle() << "\" as it is disabled." << std::endl;
         continue;
       }
 
@@ -914,7 +914,7 @@ void ParameterSet::injectParameterValues(const JsonType& config_){
 
 
         if( not parPtr->isEnabled() ){
-          LogAlert << "NOT injecting \"" << parPtr->getFullTitle() << "\" as it is disabled." << std::endl;
+          LogWarning << "NOT injecting \"" << parPtr->getFullTitle() << "\" as it is disabled." << std::endl;
           continue;
         }
 
@@ -928,7 +928,7 @@ void ParameterSet::injectParameterValues(const JsonType& config_){
 
 
         if( not parPtr->isEnabled() ){
-          LogAlert << "NOT injecting \"" << parPtr->getFullTitle() << "\" as it is disabled." << std::endl;
+          LogWarning << "NOT injecting \"" << parPtr->getFullTitle() << "\" as it is disabled." << std::endl;
           continue;
         }
 
@@ -942,7 +942,7 @@ void ParameterSet::injectParameterValues(const JsonType& config_){
 
         auto* parPtr = &this->getParameterList()[parIndex];
         if( not parPtr->isEnabled() ){
-          LogAlert << "NOT injecting \"" << parPtr->getFullTitle() << "\" as it is disabled." << std::endl;
+          LogWarning << "NOT injecting \"" << parPtr->getFullTitle() << "\" as it is disabled." << std::endl;
           continue;
         }
 
@@ -1216,7 +1216,7 @@ void ParameterSet::defineParameters(){
           ss << ". Please specify \"parameterIndex\" explicitly";
         }
         ss << ".";
-        LogWarning << ss.str() << std::endl;
+        LogNotice << ss.str() << std::endl;
       }
 
       par.setConfig( selectedParConfig );

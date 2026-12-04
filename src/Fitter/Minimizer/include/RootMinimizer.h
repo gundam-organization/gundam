@@ -18,6 +18,7 @@
 #include "TMatrixD.h"
 #include "TMatrixDSym.h"
 
+#include <cmath>
 #include <functional>
 #include <memory>
 #include <string>

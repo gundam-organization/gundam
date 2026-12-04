@@ -56,7 +56,7 @@ void Parameter::configureImpl(){
     auto priorType = _config_.fetchValue<std::string>("priorType");
     LogThrowIf(priorType != "Flat" and priorType != "Gaussian",
                "Unknown deprecated priorType: " << priorType << " for " << getFullTitle());
-    LogWarning << getFullTitle() << ": priorType is deprecated. Use stdDev instead."
+    LogNotice << getFullTitle() << ": priorType is deprecated. Use stdDev instead."
                << (priorType == "Flat" ? " Converting priorType: Flat to stdDev: nan." : " Keeping the configured stdDev.")
                << std::endl;
     if( priorType == "Flat" ){ _stdDevValue_ = std::nan("free"); }
@@ -102,7 +102,7 @@ void Parameter::initializeImpl() {
 
   if( _priorValue_ <= _parameterLimits_.min or _priorValue_ >= _parameterLimits_.max ) {
     // the user should know. This will prevent Asimov fits from converging
-    LogAlert << "Prior value of \"" << getFullTitle() << "\" is set on the defined limits: " << _priorValue_ << " -> " << _parameterLimits_ << std::endl;
+    LogWarning << "Prior value of \"" << getFullTitle() << "\" is set on the defined limits: " << _priorValue_ << " -> " << _parameterLimits_ << std::endl;
   }
 
   // make sure the throws will always give parameters in bounds
@@ -112,7 +112,7 @@ void Parameter::initializeImpl() {
 
 void Parameter::setMinMirror(double minMirror) {
   if (std::isfinite(_mirrorRange_.min) and std::abs(_mirrorRange_.min-minMirror) > 1E-6) {
-    LogWarning << "Minimum mirror bound changed for " << getFullTitle()
+    LogNotice << "Minimum mirror bound changed for " << getFullTitle()
                << " old: " << _mirrorRange_.min
                << " new: " << minMirror
                << std::endl;
@@ -121,7 +121,7 @@ void Parameter::setMinMirror(double minMirror) {
 }
 void Parameter::setMaxMirror(double maxMirror) {
   if (std::isfinite(_mirrorRange_.max) and std::abs(_mirrorRange_.max-maxMirror) > 1E-6) {
-    LogWarning << "Maximum mirror bound changed for " << getFullTitle()
+    LogNotice << "Maximum mirror bound changed for " << getFullTitle()
                << " old: " << _mirrorRange_.max
                << " new: " << maxMirror
                << std::endl;
@@ -138,7 +138,7 @@ bool Parameter::isCyclic() const {
 
 void Parameter::setMinCyclic(double minCyclic) {
   if (std::isfinite(_cyclicRange_.min) and std::abs(_cyclicRange_.min-minCyclic) > 1E-6) {
-    LogWarning << "Minimum cyclic bound changed for " << getFullTitle()
+    LogNotice << "Minimum cyclic bound changed for " << getFullTitle()
                << " old: " << _cyclicRange_.min
                << " new: " << minCyclic
                << std::endl;
@@ -147,7 +147,7 @@ void Parameter::setMinCyclic(double minCyclic) {
 }
 void Parameter::setMaxCyclic(double maxCyclic) {
   if (std::isfinite(_cyclicRange_.max) and std::abs(_cyclicRange_.max-maxCyclic) > 1E-6) {
-    LogWarning << "Maximum cyclic bound changed for " << getFullTitle()
+    LogNotice << "Maximum cyclic bound changed for " << getFullTitle()
                << " old: " << _cyclicRange_.max
                << " new: " << maxCyclic
                << std::endl;
@@ -169,13 +169,13 @@ void Parameter::setParameterValue(double parameterValue, bool force) {
       static bool once{false};
       if( not once and _owner_->isEnableEigenDecomp() and not this->isEigen() ){
         once = true;
-        LogAlert << "Not in domain error will appears since par limits can't directly be applied when using eigen decomp." << std::endl;
+        LogWarning << "Not in domain error will appears since par limits can't directly be applied when using eigen decomp." << std::endl;
       }
 
       if( not force ){ LogError << GundamUtils::Backtrace; std::exit(EXIT_FAILURE); }
 #ifdef DEBUG_BUILD
       LogDebug << GundamUtils::Backtrace;
-      LogAlert << "Forced continuation with invalid parameter" << std::endl;
+      LogWarning << "Forced continuation with invalid parameter" << std::endl;
 #endif
     }
 
@@ -187,7 +187,7 @@ void Parameter::setParameterValue(double parameterValue, bool force) {
 double Parameter::getParameterValue() const {
 #ifdef DEBUG_BUILD
   if ( isEnabled() and not isValueWithinBounds() ) {
-    LogAlert << "Getting out of bounds parameter: " << getSummary() << std::endl;
+    LogWarning << "Getting out of bounds parameter: " << getSummary() << std::endl;
     LogDebug << GundamUtils::Backtrace;
   }
 #endif

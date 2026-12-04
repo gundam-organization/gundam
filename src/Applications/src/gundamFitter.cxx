@@ -125,7 +125,7 @@ int runFitter(GundamApp& app, int argc, char** argv){
   // Is build compatible with GPU option?
   if( clParser.isOptionTriggered("usingGpu") ){
     LogExitIf(not hasGPU, "Option --gpu set, but no GPU is available");
-    LogWarning << "Using GPU parallelization." << std::endl;
+    LogNotice << "Using GPU parallelization." << std::endl;
     useCacheManager = true;
   }
 
@@ -147,7 +147,7 @@ int runFitter(GundamApp& app, int argc, char** argv){
     }
   }
 
-  LogWarningIf(hasGPU && not useCacheManager)
+  LogNoticeIf(hasGPU && not useCacheManager)
       << "A GPU is available, but not being used"
       << std::endl;
 
@@ -161,7 +161,7 @@ int runFitter(GundamApp& app, int argc, char** argv){
   // inject parameter config?
   std::string injectParameterPath{};
   if( clParser.isOptionTriggered("injectParameterConfig") ){
-    LogWarning << "Inject parameter config: " << clParser.getOptionVal<std::string>("injectParameterConfig") << std::endl;
+    LogNotice << "Inject parameter config: " << clParser.getOptionVal<std::string>("injectParameterConfig") << std::endl;
     injectParameterPath = clParser.getOptionVal<std::string>("injectParameterConfig");
   }
 
@@ -169,13 +169,13 @@ int runFitter(GundamApp& app, int argc, char** argv){
   std::string toyParInjector{};
   if( clParser.isOptionTriggered("injectToyParameters") ){
     toyParInjector = clParser.getOptionVal<std::string>("injectToyParameters");
-    LogWarning << "Inject toy parameter: " << toyParInjector << std::endl;
+    LogNotice << "Inject toy parameter: " << toyParInjector << std::endl;
   }
 
   // PRNG seed?
   gRandom = new TRandom3(0);    // Initialize with a UUID;
   if( clParser.isOptionTriggered("randomSeed") ){
-    LogAlert << "Using user-specified random seed: " << clParser.getOptionVal<ULong_t>("randomSeed") << std::endl;
+    LogWarning << "Using user-specified random seed: " << clParser.getOptionVal<ULong_t>("randomSeed") << std::endl;
     gRandom->SetSeed(clParser.getOptionVal<ULong_t>("randomSeed"));
   }
 
@@ -252,7 +252,7 @@ int runFitter(GundamApp& app, int argc, char** argv){
 
   // Checking the minimal version for the config
   if( clParser.isOptionTriggered("ignoreVersionCheck") ){
-    LogAlert << "Ignoring GUNDAM version check." << std::endl;
+    LogWarning << "Ignoring GUNDAM version check." << std::endl;
   }
   else{
     std::string minGundamVersion("0.0.0");
@@ -379,7 +379,7 @@ int runFitter(GundamApp& app, int argc, char** argv){
       kickMc = clParser.getOptionVal<double>("kickMc");
     }
 
-    LogAlert << "Fit starting point randomized by " << kickMc << " sigma"
+    LogWarning << "Fit starting point randomized by " << kickMc << " sigma"
              << " around prior values."
              << std::endl;
     fitter.setThrowMcBeforeFit( true );
@@ -389,7 +389,7 @@ int runFitter(GundamApp& app, int argc, char** argv){
 
   if( clParser.isOptionTriggered("debugMaxNbEventToLoad") ){
     LogExitIf(clParser.getNbValueSet("debugMaxNbEventToLoad") != 1, "Nb of event not specified.");
-    LogAlert << "Will load " << clParser.getOptionVal<size_t>("debugMaxNbEventToLoad") << " events per dataset." << std::endl;
+    LogWarning << "Will load " << clParser.getOptionVal<size_t>("debugMaxNbEventToLoad") << " events per dataset." << std::endl;
     for( auto& dataset : fitter.getLikelihoodInterface().getDatasetList() ){
       dataset.setNbMaxEventToLoad(clParser.getOptionVal<size_t>("debugMaxNbEventToLoad"));
     }
@@ -434,7 +434,7 @@ int runFitter(GundamApp& app, int argc, char** argv){
       auto* outDir = GenericToolbox::mkdirTFile(saveDir, GenericToolbox::joinPath("preFit", "cmdScanLine"));
       LogExitIf( clParser.getNbValueSet("scanLine") == 0, "No injector file provided.");
       if( clParser.getNbValueSet("scanLine") == 1 ){
-        LogAlert << "Will scan the line toward the point set in: " << clParser.getOptionVal<std::string>("scanLine", 0) << std::endl;
+        LogWarning << "Will scan the line toward the point set in: " << clParser.getOptionVal<std::string>("scanLine", 0) << std::endl;
 
         auto endPoint = ConfigUtils::readConfigFile(clParser.getOptionVal<std::string>("scanLine", 0));
 
@@ -443,7 +443,7 @@ int runFitter(GundamApp& app, int argc, char** argv){
         fitter.getParameterScanner().scanSegment( outDir, endPoint );
       }
       else if( clParser.getNbValueSet("scanLine") == 2 ) {
-        LogAlert << "Will scan the line from point A (" << clParser.getOptionVal<std::string>("scanLine", 0)
+        LogWarning << "Will scan the line from point A (" << clParser.getOptionVal<std::string>("scanLine", 0)
             << ") to point B (" << clParser.getOptionVal<std::string>("scanLine", 1) << ")" << std::endl;
 
         auto startPoint = ConfigUtils::readConfigFile(clParser.getOptionVal<std::string>("scanLine", 0));
@@ -472,7 +472,7 @@ int runFitter(GundamApp& app, int argc, char** argv){
 int main(int argc, char** argv){
   GundamApp app{"main fitter"};
   if( std::signal(SIGINT, requestInterrupt) == SIG_ERR ){
-    LogWarning << "Could not install the SIGINT handler." << std::endl;
+    LogNotice << "Could not install the SIGINT handler." << std::endl;
   }
   try{
     const int status = runFitter(app, argc, argv);
@@ -480,7 +480,7 @@ int main(int argc, char** argv){
     return status;
   }
   catch( const GundamGlobals::Interrupted& ){
-    LogWarning << "Interrupt requested (SIGINT). Stopping the fitter." << std::endl;
+    LogNotice << "Interrupt requested (SIGINT). Stopping the fitter." << std::endl;
     return 128 + SIGINT;
   }
 }

@@ -11,6 +11,7 @@
 #include "Logger.h"
 
 #include <sstream>
+#include <utility>
 
 
 // logger
@@ -170,14 +171,24 @@ void ParametersManager::throwParametersFromParSetCovariance(){
     LogContinueIf( not parSet.isEnabledThrowToyParameters(), "Toy throw is disabled for " << parSet.getName() );
 
     if( parSet.getPriorCorrelationMatrix() != nullptr ){
-      LogWarning << parSet.getName() << ": throwing correlated parameters..." << std::endl;
+      LogNotice << parSet.getName() << ": throwing correlated parameters..." << std::endl;
       LogScopeIndent;
       parSet.throwParameters(_reThrowParSetIfOutOfPhysical_);
     } // throw?
     else{
-      LogAlert << "No correlation matrix defined for " << parSet.getName() << ". NOT THROWING. (dev: could throw only with sigmas?)" << std::endl;
+      LogWarning << "No correlation matrix defined for " << parSet.getName() << ". NOT THROWING. (dev: could throw only with sigmas?)" << std::endl;
     }
   } // parSet
+}
+void ParametersManager::setGlobalCovarianceMatrix(std::shared_ptr<TMatrixD> covariance_, std::vector<Parameter*> parameters_){
+  LogThrowIf( covariance_ == nullptr or covariance_->GetNrows() != covariance_->GetNcols()
+              or covariance_->GetNrows() != parameters_.size(),
+              "Global covariance matrix dimensions must match its parameter list." );
+  _globalCovarianceMatrix_ = std::move(covariance_);
+  _globalCovParList_ = std::move(parameters_);
+  _strippedParameterList_.clear();
+  _strippedCovarianceMatrix_.reset();
+  _choleskyMatrix_.reset();
 }
 void ParametersManager::initializeStrippedGlobalCov(){
   LogInfo << "Creating stripped global covariance matrix..." << std::endl;
@@ -213,11 +224,12 @@ void ParametersManager::throwParametersFromGlobalCovariance(bool quietVerbose_){
 
   Logger::ScopedMute muteLogger{quietVerbose_};
 
-  if( _choleskyMatrix_ == nullptr ){
+  if( _choleskyMatrix_ == nullptr and not _strippedParameterList_.empty() ){
     LogInfo << "Generating global cholesky matrix" << std::endl;
     _choleskyMatrix_ = std::shared_ptr<TMatrixD>(
         GenericToolbox::getCholeskyMatrix(_strippedCovarianceMatrix_.get())
     );
+    LogThrowIf( _choleskyMatrix_ == nullptr, "Could not decompose the covariance matrix for global toy throws." );
   }
 
   int throwNb{0};
@@ -225,11 +237,11 @@ void ParametersManager::throwParametersFromGlobalCovariance(bool quietVerbose_){
     throwNb++;
     bool rethrow{false};
     auto throws = GenericToolbox::throwCorrelatedParameters(_choleskyMatrix_.get());
-    for( int iPar = 0 ; iPar < _choleskyMatrix_->GetNrows() ; iPar++ ){
+    for( size_t iPar = 0 ; iPar < _strippedParameterList_.size() ; iPar++ ){
       auto* parPtr = _strippedParameterList_[iPar];
       parPtr->setThrowValue(parPtr->getPriorValue() + throws[iPar]);
       if( not parPtr->getThrowLimits().isInBounds(parPtr->getThrowValue()) ){
-        LogAlert << "Thrown value out of bounds -> " << parPtr->getThrowValue() << " not in: " << parPtr->getThrowLimits() << " for " << parPtr->getFullTitle() << std::endl;
+        LogWarning << "Thrown value out of bounds -> " << parPtr->getThrowValue() << " not in: " << parPtr->getThrowLimits() << " for " << parPtr->getFullTitle() << std::endl;
         rethrow = true; break;
       }
 
@@ -239,7 +251,7 @@ void ParametersManager::throwParametersFromGlobalCovariance(bool quietVerbose_){
 
       if( not parPtr->getPhysicalLimits().isInBounds( parPtr->getParameterValue() ) ) {
         rethrow = true;
-        LogAlert << "Thrown value out of physical bounds -> " << parPtr->getParameterValue() << " -> "
+        LogWarning << "Thrown value out of physical bounds -> " << parPtr->getParameterValue() << " -> "
                  << parPtr->getSummary() << std::endl;
         break;
       }
@@ -264,7 +276,7 @@ void ParametersManager::throwParametersFromGlobalCovariance(bool quietVerbose_){
     if( rethrow ) {
       LogThrowIf( throwNb > 100000, "Too many throw attempts")
       // wrap back to the while loop
-      LogWarning << "Rethrowing after attempt #" << throwNb << std::endl;
+      LogNotice << "Rethrowing after attempt #" << throwNb << std::endl;
       continue;
     }
 
@@ -307,7 +319,7 @@ void ParametersManager::convertEigenToOrig(){
   }
 }
 void ParametersManager::injectParameterValues(const JsonType &config_) {
-  LogWarning << "Injecting parameters..." << std::endl;
+  LogNotice << "Injecting parameters..." << std::endl;
 
   if( not GenericToolbox::Json::doKeyExist(config_, "parameterSetList") ){
     LogError << "Bad parameter injector config: missing \"parameterSetList\" entry" << std::endl;
