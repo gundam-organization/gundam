@@ -115,7 +115,7 @@ void DialCollection::prepareCompositeInputs(ConfigReader& config_){
   LogThrowIf(config_.hasField("dialInputList"),
              "Composite: declare parameterName or parameterIndex in nodes, without an outer dialInputList");
   auto options = config_.fetchValue<ConfigReader>("options");
-  options.defineFields({{"nodes"}, {"output"}});
+  options.defineFields({{"nodes"}, {"output"}, {"outputs"}});
   options.checkConfiguration();
   auto nodes = options.fetchValue<ConfigReader>("nodes");
   JsonType normalizedNodes = JsonType::array();
@@ -157,6 +157,8 @@ void DialCollection::prepareCompositeInputs(ConfigReader& config_){
 }
 
 void DialCollection::configureImpl() {
+  _binning_ = {};
+  _dialIndicesByBin_.clear();
   prepareConfig(_config_);
 
   _config_.fillValue(_dataSetNameList_, "applyOnDataSets");
@@ -383,7 +385,7 @@ namespace {
 }
 
 void DialCollection::deduplicateBinnedDials(){
-  if( isEventByEvent() or _dialBinSet_.getBinList().empty() ){ return; }
+  if( isEventByEvent() or getBinning().empty() ){ return; }
   std::unordered_multimap<size_t, size_t> index;
   std::vector<double> signature;
   size_t reused{0};
@@ -588,22 +590,6 @@ void DialCollection::setupDialInterfaceReferences(){
       );
     }
 
-    // Input buffers
-    if( not _dialBinSet_.getBinList().empty() ){
-      if( _dialBinSet_.getBinList().size() == 1 ){
-        _dialInterfaceList_[iDial].setDialBinRef( &_dialBinSet_.getBinList()[0] );
-      }
-      else if( _dialBinSet_.getBinList().size() == _dialInterfaceList_.size() ){
-        _dialInterfaceList_[iDial].setDialBinRef( &_dialBinSet_.getBinList()[iDial] );
-      }
-      else{
-        LogThrow("DEV: size mismatch between bins and dial interfaces."
-                     << std::endl << "interface = " << _dialInterfaceList_.size()
-                     << std::endl << "bins = " << _dialBinSet_.getBinList().size()
-        );
-      }
-    }
-
     // Supervisor reference
     if( _dialResponseSupervisorList_.size() == 1 ){
       _dialInterfaceList_[iDial].setResponseSupervisorRef( &_dialResponseSupervisorList_[0] );
@@ -618,6 +604,29 @@ void DialCollection::setupDialInterfaceReferences(){
       );
     }
   }
+  setupDialBinReferences();
+}
+void DialCollection::setupDialBinReferences(){
+  const auto& bins = getBinning();
+  if( bins.empty() ){ return; }
+  if( _dialIndicesByBin_.empty() and bins.size() == 1 ){
+    for( auto& interface : _dialInterfaceList_ ){ interface.setDialBinRef(&bins.front()); }
+    return;
+  }
+  LogThrowIf(_dialIndicesByBin_.empty() and bins.size() != _dialInterfaceList_.size(),
+             "Size mismatch between bins and dial interfaces in " << getTitle());
+  for( size_t position = 0; position < bins.size(); ++position ){
+    const int dialIndex = getDialIndexForBin(position);
+    if( dialIndex >= 0 ){ _dialInterfaceList_.at(dialIndex).setDialBinRef(&bins[position]); }
+  }
+}
+void DialCollection::registerBinning(BinningManager& manager_){
+  auto bins = _binning_.bins;
+  if( not bins ){
+    bins = std::make_shared<const Binning>(std::move(_dialBinSet_.getBinList()));
+  }
+  _binning_ = manager_.registerBinning(std::move(bins));
+  setupDialBinReferences();
 }
 
 // init protected
@@ -633,8 +642,9 @@ void DialCollection::readResponseSupervisorConfig(const ConfigReader& config_){
   }
   GenericToolbox::Range limits;
   // Only final event weights are nonnegative by default. Variable responses
-  // and intermediate composite responses may be negative.
-  if( not _isCompositeNode_ and _applyToVariable_.empty() ){ limits.min = 0.; }
+  // (including multipliers) and intermediate composite responses may be negative.
+  limits.min = not _isCompositeNode_ and _applyToVariable_.empty()
+      ? 0. : std::nan("unset");
   if( config_.hasField("dialResponseLimits") ){
     limits = config_.fetchValue<GenericToolbox::Range>("dialResponseLimits");
     for( const auto& entry : {std::make_pair("minDialResponse", limits.min),
@@ -1221,12 +1231,11 @@ bool DialCollection::initializeBinnedDials(const ConfigReader& dialsDefinition) 
                          << ") don't match the number of bins " << _dialBinSet_.getBinList().size()
     );
 
-    std::vector<int> excludedBins{};
+    int disabledDials{0};
     int nBins(static_cast<int>(_dialBinSet_.getBinList().size()));
+    _dialIndicesByBin_.assign(nBins, -1);
     _dialInterfaceList_.reserve( nBins ); // at most
     for( int iBin = 0 ; iBin < nBins ; iBin++ ){
-      TObject* binnedInitializer = dialsList->At(iBin);
-
       _verboseShortCircuit_ = true;
       auto dial = DialBaseObject( this->makeDial( dialsList->At(iBin) ) );
       _verboseShortCircuit_ = false;
@@ -1235,21 +1244,17 @@ bool DialCollection::initializeBinnedDials(const ConfigReader& dialsDefinition) 
         LogDebugIf(GundamGlobals::isDebug()) << getTitle() << " -> "
                  << _dialBinSet_.getBinList()[iBin].getSummary()
                  << " -> " << _verboseShortCircuitStr_ << std::endl;
-        excludedBins.emplace_back(iBin);
+        ++disabledDials;
         continue;
       }
 
+      _dialIndicesByBin_[iBin] = _dialInterfaceList_.size();
       _dialInterfaceList_.emplace_back();
       _dialInterfaceList_.back().setDial( dial );
     }
 
-      if( not excludedBins.empty() ){
-      LogNotice << "Removing " << excludedBins.size() << " null dials out of " << nBins << " / " << 100*double(excludedBins.size())/double(nBins) << "%... (--debug for more info)" << std::endl;
-      for( int iBin = nBins ; iBin >= 0 ; iBin-- ){
-        if( GenericToolbox::doesElementIsInVector(iBin, excludedBins) ){
-          _dialBinSet_.getBinList().erase(_dialBinSet_.getBinList().begin() + iBin);
-        }
-      }
+    if( disabledDials != 0 ){
+      LogNotice << "Disabled " << disabledDials << " null dials out of " << nBins << std::endl;
     }
 
   }
@@ -1346,15 +1351,15 @@ bool DialCollection::initializeBinnedDials(const ConfigReader& dialsDefinition) 
     LogThrowIf(not treeBinning and nEntries != _dialBinSet_.getBinList().size(),
                getTitle() << ": Number of tree entries (" << nEntries
                << ") does not match the number of bins " << _dialBinSet_.getBinList().size());
-    std::vector<Bin> activeBins;
-    activeBins.reserve(nEntries);
+    auto& bins = _dialBinSet_.getBinList();
+    if( treeBinning ){ bins.reserve(nEntries); }
+    _dialIndicesByBin_.assign(nEntries, -1);
     _dialInterfaceList_.reserve(nEntries);
     LogInfo << "Reading binned dials from " << filePath << ":" << objPath << ":" << branchName << std::endl;
     for( Long64_t iEntry = 0 ; iEntry < nEntries ; ++iEntry ){
       LogThrowIf(dialsTTree->GetEntry(iEntry) <= 0, "Could not read binned dial entry " << iEntry);
-      Bin bin;
       if( treeBinning ){
-        bin.setIndex(int(iEntry));
+        auto& bin = bins.emplace_back(int(iEntry));
         bin.setIsZeroWideRangesTolerated(true);
         for( const auto& dimension : dimensions ){
           const double min = dimension.minLeaf->GetValue();
@@ -1366,17 +1371,18 @@ bool DialCollection::initializeBinnedDials(const ConfigReader& dialsDefinition) 
           bin.addBinEdge(dimension.name, min, max);
         }
       }
-      else{ bin = _dialBinSet_.getBinList().at(iEntry); }
 
       const TObject* initializer = graphBranch ? static_cast<TObject*>(graphPtr) : static_cast<TObject*>(splinePtr);
       auto dial = makeDial(initializer);
       if( dial == nullptr ){ continue; }
-      activeBins.emplace_back(std::move(bin));
+      _dialIndicesByBin_[iEntry] = _dialInterfaceList_.size();
       _dialInterfaceList_.emplace_back();
       _dialInterfaceList_.back().setDial(DialBaseObject(std::move(dial)));
     }
-    _dialBinSet_.getBinList() = std::move(activeBins);
-    if( treeBinning ){ _dialBinSet_.checkBinning(); }
+    if( treeBinning ){
+      _dialBinSet_.sortBinEdges();
+      _dialBinSet_.checkBinning();
+    }
   } // Splines in TTree
   else{
     LogError << "Neither binnedDialsPath, dialsTreePath nor dialsList are provided..." << std::endl;
@@ -1410,7 +1416,7 @@ bool DialCollection::initializeDialsWithDefinition() {
              "dialsBinningDefinition requires Graph or Spline dials");
 
   if( _dialType_ == DialType::Composite ){
-    LogThrowIf(dialsDefinition.hasField("binning") or hasDialBranchData(),
+    LogThrowIf(dialsDefinition.hasField("binning") or dialsDefinition.hasField("dialsBinningDefinition") or hasDialBranchData(),
                "Composite: put binning and dialBranchData on individual nodes");
     std::vector<DialInputBuffer::ParameterReference> parameters;
     for( const auto& input : _config_.fetchValue<JsonType>("dialInputList") ){

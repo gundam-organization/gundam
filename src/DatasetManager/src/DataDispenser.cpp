@@ -40,12 +40,19 @@
 #include <cstring>
 #include <cstdlib>
 #include <exception>
+#include <algorithm>
+#include <chrono>
+#include <fstream>
+#include <future>
+#include <limits>
+#include <stdexcept>
 #include <unordered_map>
 #include <map>
 #include <set>
 #include <string>
 #include <vector>
 #include <sstream>
+#include <sys/stat.h>
 
 #if defined(__unix__) || defined(__APPLE__)
 #include <dirent.h>
@@ -786,6 +793,7 @@ void DataDispenser::load(Propagator& propagator_){
   LogExitIf(not propagator_.isInitialized(), "Can't load while propagator_ is not initialized.");
 
   _cache_.clear();
+  _nbThreadsForLoad_ = 0;
   _cache_.propagatorPtr = &propagator_;
 
   if( not _parameters_.overridePropagatorConfig.empty() ){
@@ -830,6 +838,7 @@ void DataDispenser::load(Propagator& propagator_){
     }
   }
 
+  this->selectLoadThreadCount();
   this->checkFileDescriptorLimit();
   this->parseStringParameters();
   this->fetchRequestedLeaves();
@@ -1026,9 +1035,11 @@ void DataDispenser::fetchRequestedLeaves(){
       if( not dialCollection->getDialLeafName().empty() ){
         GenericToolbox::addIfNotInVector(dialCollection->getDialLeafName(), indexRequests);
       }
-      for( auto& bin : dialCollection->getDialBinSet().getBinList() ) {
-        for( auto& edges : bin.getEdgesList() ){
-          GenericToolbox::addIfNotInVector(edges.varName, indexRequests);
+      if( not dialCollection->getDialInterfaceList().empty() ){
+        for( const auto& bin : dialCollection->getBinning() ){
+          for( const auto& edges : bin.getEdgesList() ){
+            GenericToolbox::addIfNotInVector(edges.varName, indexRequests);
+          }
         }
       }
       for( auto& leafName : dialCollection->getExtraLeafNames()) {
@@ -1053,7 +1064,7 @@ void DataDispenser::fetchRequestedLeaves(){
     std::vector<std::string> varForIndexingListBuffer{};
     for (const auto& sample : _cache_.propagatorPtr->getSampleSet().getSampleList()) {
       for (const auto& binContext : sample.getHistogram().getBinContextList()) {
-        for (const auto& edges : binContext.bin.getEdgesList()) {
+        for (const auto& edges : binContext.getBin().getEdgesList()) {
           GenericToolbox::addIfNotInVector(edges.varName, varForIndexingListBuffer);
           if( sample.isUseDynamicBinning() or sample.getHistogram().isBinningResponseEnabled() ){
             GenericToolbox::addIfNotInVector(edges.varName, _cache_.propagatorPtr->getSampleSet().getEventVariableNameList());
@@ -1187,6 +1198,7 @@ void DataDispenser::preAllocateMemory(){
     << "Memory" << GenericToolbox::TablePrinter::NextLine;
 
     size_t nTotal{0};
+    size_t reservedBytes{0};
 
     _cache_.sampleIndexOffsetList.resize(_cache_.samplesToFillList.size());
     _cache_.sampleEventListPtrToFill.resize(_cache_.samplesToFillList.size());
@@ -1194,34 +1206,28 @@ void DataDispenser::preAllocateMemory(){
       _cache_.sampleEventListPtrToFill[iSample] = &_cache_.samplesToFillList[iSample]->getEventList();
       _cache_.sampleIndexOffsetList[iSample] = _cache_.sampleEventListPtrToFill[iSample]->size();
       _cache_.samplesToFillList[iSample]->reserveEventMemory(
-          _owner_->getDataSetIndex(), _cache_.sampleNbOfEvents[iSample], eventPlaceholder
+          _owner_->getDataSetIndex(), _cache_.sampleNbOfEvents[iSample], eventPlaceholder, true
       );
 
       nTotal += _cache_.sampleNbOfEvents[iSample];
+      const auto bytes = _cache_.sampleNbOfEvents[iSample] != 0
+          ? _cache_.sampleEventListPtrToFill[iSample]->back().getSize() * _cache_.sampleNbOfEvents[iSample] : 0;
+      reservedBytes += bytes;
 
       t << _cache_.samplesToFillList[iSample]->getName() << GenericToolbox::TablePrinter::NextColumn
       << _cache_.sampleNbOfEvents[iSample] << GenericToolbox::TablePrinter::NextColumn
-      << GenericToolbox::parseSizeUnits(static_cast<double>(eventPlaceholder.getSize() * _cache_.sampleNbOfEvents[iSample]))
+      << GenericToolbox::parseSizeUnits(static_cast<double>(bytes))
       << GenericToolbox::TablePrinter::NextLine;
     }
     t.addSeparatorLine();
     t << "Total" << GenericToolbox::TablePrinter::NextColumn
       << nTotal << GenericToolbox::TablePrinter::NextColumn
-      << GenericToolbox::parseSizeUnits(static_cast<double>(eventPlaceholder.getSize()) * nTotal)
+      << GenericToolbox::parseSizeUnits(static_cast<double>(reservedBytes))
       << GenericToolbox::TablePrinter::NextLine;
 
     t.printTable();
   }
 
-
-  LogInfo << "Filling var index cache for bin edges..." << std::endl;
-  for( auto* samplePtr : _cache_.samplesToFillList ){
-    for( auto& binContext : samplePtr->getHistogram().getBinContextList() ){
-      for( auto& edges : binContext.bin.getEdgesList() ){
-        edges.varIndexCache = GenericToolbox::findElementIndex( edges.varName, _cache_.varsRequestedForIndexing );
-      }
-    }
-  }
 
   size_t nTotalSlots{0};
   for( auto& dialCollection : _cache_.dialCollectionsRefList ){
@@ -1237,22 +1243,185 @@ void DataDispenser::preAllocateMemory(){
       );
       nTotalSlots += _cache_.totalNbEvents;
     }
-    else {
-      // Filling var indexes for faster eval with PhysicsEvent:
-      for( auto& bin : dialCollection->getDialBinSet().getBinList() ){
-        for( auto& edges : bin.getEdgesList() ){
-          edges.varIndexCache = GenericToolbox::findElementIndex( edges.varName, _cache_.varsRequestedForIndexing );
-        }
-      }
-    }
   }
 
   if( nTotalSlots != 0 ) {
     LogInfo << "Created "  << nTotalSlots << " slots (" << _cache_.totalNbEvents << " per set) for event-by-event dials:" << std::endl;
   }
 
+  // Only the event slots must stay at stable addresses while workers fill them.
+  // Dial lists are allocated after selection, with their actual number of dials.
   _cache_.propagatorPtr->getEventDialCache().allocateCacheEntries(_cache_.totalNbEvents, 0);
 }
+class DataDispenser::BinningLookup{
+public:
+  void bind(const Binning& bins_, const std::vector<std::string>& variableNames_){
+    _bins_ = bindBinningVariables(bins_, variableNames_);
+    if( _bins_.size() < 2 ){ return; }
+
+    for( const auto& bin : _bins_ ){
+      if( not bin.hasHalfOpenRanges() ){ return; }
+      for( const auto& edge : bin.getEdgesList() ){
+        if( edge.varIndexCache < 0 ){ return; }
+      }
+    }
+
+    // Distinct projections on a grid axis must be disjoint.
+    // Repeated projections share an interval and preserve the original bin order.
+    size_t smallestMaxSliceSize = _bins_.size();
+    std::vector<Axis> gridAxes;
+    std::vector<size_t> cellByBin(_bins_.size());
+    size_t cellCount{1};
+    // Bound the memory used by a sparse grid. More sparse layouts use one axis.
+    const size_t maxCells = _bins_.size() * 8;
+    for( const auto& edge : _bins_.front().getEdgesList() ){
+      std::map<std::pair<double, double>, std::vector<int>> slices;
+      for( size_t position = 0; position < _bins_.size(); ++position ){
+        const auto* axisEdge = _bins_[position].getVarEdgesPtr(edge.varName);
+        if( axisEdge == nullptr or std::isnan(axisEdge->min) or std::isnan(axisEdge->max)
+            or axisEdge->min > axisEdge->max ){
+          slices.clear();
+          break;
+        }
+        slices[{axisEdge->min, axisEdge->max}].emplace_back(position);
+      }
+
+      Axis axis;
+      axis.variableIndex = edge.varIndexCache;
+      size_t maxSliceSize{0};
+      for( const auto& [bounds, positions] : slices ){
+        const auto [low, high] = bounds;
+        if( not axis.intervals.empty() ){
+          const auto& previous = axis.intervals.back();
+          // A zero-width interval includes its single point.
+          if( previous.high > low or previous.low == low ){ break; }
+        }
+        maxSliceSize = std::max(maxSliceSize, positions.size());
+        axis.intervals.push_back({low, high});
+      }
+      if( axis.intervals.empty() or axis.intervals.size() != slices.size() ){
+        cellCount = 0;
+        continue;
+      }
+
+      axis.prepareUniformLookup();
+      // Flatten the tuple of interval indices into a single grid cell index.
+      if( cellCount > maxCells / slices.size() ){ cellCount = 0; }
+      if( cellCount != 0 ){
+        size_t intervalIndex{0};
+        for( const auto& [bounds, positions] : slices ){
+          for( const int position : positions ){
+            cellByBin[position] = cellByBin[position] * slices.size() + intervalIndex;
+          }
+          ++intervalIndex;
+        }
+        cellCount *= slices.size();
+        gridAxes.emplace_back(axis);
+      }
+
+      if( maxSliceSize < smallestMaxSliceSize ){
+        smallestMaxSliceSize = maxSliceSize;
+        _sliceAxis_ = std::move(axis);
+        _binsBySlice_.clear();
+        for( auto& [bounds, positions] : slices ){
+          _binsBySlice_.emplace_back(std::move(positions));
+        }
+      }
+    }
+
+    if( cellCount < _bins_.size() ){ return; }
+    std::vector<int> binsByCell(cellCount, -1);
+    for( size_t position = 0; position < _bins_.size(); ++position ){
+      auto& slot = binsByCell[cellByBin[position]];
+      if( slot != -1 ){ return; }
+      slot = position;
+    }
+    _gridAxes_ = std::move(gridAxes);
+    _binsByCell_ = std::move(binsByCell);
+    _sliceAxis_ = {};
+    _binsBySlice_.clear();
+  }
+
+  [[nodiscard]] bool empty() const{ return _bins_.empty(); }
+  [[nodiscard]] bool usesGrid() const{ return not _binsByCell_.empty(); }
+  [[nodiscard]] bool isIndexed() const{ return usesGrid() or not _binsBySlice_.empty(); }
+
+  [[nodiscard]] int findBinIndex(const VariableCollection& variables_) const{
+    if( usesGrid() ){
+      size_t cell{0};
+      for( const auto& axis : _gridAxes_ ){
+        const double value = variables_.getVarList()[axis.variableIndex].getVarAsDouble();
+        if( std::isnan(value) ){ return variables_.findBinIndex(_bins_); }
+        const int interval = axis.findInterval(value);
+        if( interval < 0 ){ return -1; }
+        cell = cell * axis.intervals.size() + interval;
+      }
+      return _binsByCell_[cell];
+    }
+
+    if( not isIndexed() ){ return variables_.findBinIndex(_bins_); }
+    const double value = variables_.getVarList()[_sliceAxis_.variableIndex].getVarAsDouble();
+    if( std::isnan(value) ){ return variables_.findBinIndex(_bins_); }
+    const int slice = _sliceAxis_.findInterval(value);
+    if( slice < 0 ){ return -1; }
+    for( const int position : _binsBySlice_[slice] ){
+      if( variables_.isInBin(_bins_[position]) ){ return position; }
+    }
+    return -1;
+  }
+
+private:
+  struct Interval{
+    double low;
+    double high;
+
+    [[nodiscard]] bool contains(double value_) const{
+      return low == high ? value_ == low : low <= value_ and value_ < high;
+    }
+  };
+
+  struct Axis{
+    int variableIndex{-1};
+    double inverseWidth{0.};
+    std::vector<Interval> intervals;
+
+    void prepareUniformLookup(){
+      if( intervals.size() < 2 ){ return; }
+      const double width = (intervals.back().high - intervals.front().low) / intervals.size();
+      if( width <= 0. or not std::isfinite(width) or not std::isfinite(1. / width) ){ return; }
+      for( size_t i = 0; i < intervals.size(); ++i ){
+        const auto& interval = intervals[i];
+        if( interval.low == interval.high or (i != 0 and intervals[i-1].high != interval.low)
+            or std::abs((interval.low - intervals.front().low) / width - i) > 0.125 ){ return; }
+      }
+      inverseWidth = 1. / width;
+    }
+
+    [[nodiscard]] int findInterval(double value_) const{
+      if( intervals.size() == 1 ){ return intervals.front().contains(value_) ? 0 : -1; }
+      if( inverseWidth != 0. ){
+        const double estimate = (value_ - intervals.front().low) * inverseWidth;
+        if( estimate >= 0. and estimate < intervals.size() ){
+          const auto i = static_cast<size_t>(estimate);
+          // Check the actual bounds, including when rounding crosses a bin edge.
+          if( intervals[i].contains(value_) ){ return i; }
+        }
+      }
+      auto interval = std::upper_bound(intervals.begin(), intervals.end(), value_,
+                                       [](double value_, const Interval& candidate_){ return value_ < candidate_.low; });
+      if( interval == intervals.begin() ){ return -1; }
+      --interval;
+      return interval->contains(value_) ? int(std::distance(intervals.begin(), interval)) : -1;
+    }
+  };
+
+  Binning _bins_;
+  Axis _sliceAxis_;
+  std::vector<std::vector<int>> _binsBySlice_;
+  std::vector<Axis> _gridAxes_;
+  std::vector<int> _binsByCell_;
+};
+
 void DataDispenser::readAndFill(){
   LogInfo << "Reading dataset and loading..." << std::endl;
   this->_unbinnedEvents_.setValue(0);
@@ -1265,18 +1434,38 @@ void DataDispenser::readAndFill(){
   }
 
   LogInfo << "Loading and indexing..." << std::endl;
+  const auto& manager = _cache_.propagatorPtr->getBinningManager();
+  std::vector<BinningLookup> binnings(manager.size());
+  auto bind = [&](BinningId id_){
+    auto& bins = binnings.at(id_);
+    if( bins.empty() ){
+      bins.bind(manager.getBinning(id_), _cache_.varsRequestedForIndexing);
+    }
+  };
+  for( const auto* sample : _cache_.samplesToFillList ){ bind(sample->getHistogram().getBinningId()); }
+  for( auto* dial : _cache_.dialCollectionsRefList ){
+    if( not dial->getDialInterfaceList().empty() ){ bind(dial->getBinningId()); }
+  }
+  const auto nonEmpty = std::count_if(binnings.begin(), binnings.end(),
+                                      [](const auto& binning_){ return not binning_.empty(); });
+  const auto indexed = std::count_if(binnings.begin(), binnings.end(),
+                                     [](const auto& binning_){ return binning_.isIndexed(); });
+  const auto grids = std::count_if(binnings.begin(), binnings.end(),
+                                   [](const auto& binning_){ return binning_.usesGrid(); });
+  LogInfo << "Loading with " << nonEmpty << " distinct non-empty binnings ("
+          << grids << " direct grids, " << indexed - grids << " indexed by one axis)" << std::endl;
   if(not _owner_->isDevSingleThreadEventLoaderAndIndexer() and getNbParallelCpu() > 1 ){
     threadSharedDataList.resize(getNbParallelCpu() );
     ROOT::EnableThreadSafety(); // EXTREMELY IMPORTANT
     GenericToolbox::ParallelWorker threadPool;
     threadPool.setNThreads( getNbParallelCpu() );
-    threadPool.addJob(__METHOD_NAME__, [&](int iThread_){ this->runEventFillThreads(iThread_); });
+    threadPool.addJob(__METHOD_NAME__, [&](int iThread_){ this->runEventFillThreads(iThread_, binnings); });
     threadPool.runJob(__METHOD_NAME__);
     threadPool.removeJob(__METHOD_NAME__);
   }
   else{
     threadSharedDataList.resize(1);
-    this->runEventFillThreads(-1); // for better debug breakdown
+    this->runEventFillThreads(-1, binnings); // for better debug breakdown
   }
 
   // All reader and event-filler threads have joined. The events and dials now
@@ -1319,7 +1508,7 @@ void DataDispenser::loadFromHistContent(){
 
     std::vector<std::string> varNameList;
     for( auto& binContext : _cache_.samplesToFillList[iSample]->getHistogram().getBinContextList() ){
-      GenericToolbox::mergeInVector(varNameList, binContext.bin.buildVariableNameList(), false);
+      GenericToolbox::mergeInVector(varNameList, binContext.getBin().buildVariableNameList(), false);
     }
     _cache_.propagatorPtr->getSampleSet().getEventVariableNameList() = varNameList;
 
@@ -1382,7 +1571,7 @@ void DataDispenser::loadFromHistContent(){
           << GET_VAR_NAME_VALUE(sample->getHistogram().getNbBins()) << std::endl;
 
       for( int iBin = 0 ; iBin < sample->getHistogram().getNbBins() ; iBin++ ){
-        auto target = sample->getHistogram().getBinContextList()[iBin].bin.generateBinTarget( sampleHistDef->axisList );
+        auto target = sample->getHistogram().getBinContextList()[iBin].getBin().generateBinTarget( sampleHistDef->axisList );
         auto histBinIndex = hist->GetBin( target.data() ); // bad fetch..?
 
         sample->getEventList()[iBin].getIndices().sample = sample->getIndex();
@@ -1428,6 +1617,185 @@ void DataDispenser::loadFromHistContent(){
   }
 
   fHist->Close();
+}
+
+void DataDispenser::selectLoadThreadCount(){
+  const int maxThreads = getNbParallelCpu();
+  if( maxThreads <= 2 ){
+    _nbThreadsForLoad_ = maxThreads;
+    LogInfo << "Using " << maxThreads << " reader(s) for event selection and loading; skipping raw I/O probe"
+            << " (at most two readers allowed)." << std::endl;
+    return;
+  }
+  if( _owner_->isDevSingleThreadEventSelection() and _owner_->isDevSingleThreadEventLoaderAndIndexer() ){
+    return;
+  }
+
+  // TODO: disable this test?
+  return;
+
+  // File metadata is sufficient for small inputs; do not read payload data just
+  // to decide how to read it. Include enabled friends and count each file once.
+  constexpr Long64_t probeSizeThreshold{500LL * 1000 * 1000}; // 500 MB
+  std::set<std::string> filePaths;
+  for( const auto& fileEntry : _parameters_.filePathList ){
+    if( not fileEntry.isEnabled ){ continue; }
+    filePaths.insert(resolveRootFileAndTreePath(fileEntry.path, _parameters_.globalTreePath).filePath);
+    for( const auto& friendEntry : fileEntry.friendList ){
+      if( not friendEntry.isEnabled ){ continue; }
+      filePaths.insert(resolveRootFileAndTreePath(friendEntry.path, _parameters_.globalTreePath).filePath);
+    }
+  }
+
+  struct InputFile{
+    std::string path;
+    Long64_t size;
+  };
+  std::vector<InputFile> inputFiles;
+  std::set<std::pair<dev_t, ino_t>> fileIds;
+  Long64_t totalBytes{0};
+  for( const auto& filePath : filePaths ){
+    struct stat fileInfo{};
+    // Unknown sizes retain the configured limit rather than treating them as zero.
+    if( ::stat(filePath.c_str(), &fileInfo) != 0 or not S_ISREG(fileInfo.st_mode) or fileInfo.st_size < 0 ){
+      LogWarning << "Cannot determine input size for " << filePath
+                 << "; keeping the configured loading thread limit." << std::endl;
+      return;
+    }
+    // A friend may share a physical file with the main tree or another friend.
+    if( not fileIds.emplace(fileInfo.st_dev, fileInfo.st_ino).second ){ continue; }
+    if( fileInfo.st_size > std::numeric_limits<Long64_t>::max() - totalBytes ){ return; }
+    totalBytes += fileInfo.st_size;
+    if( fileInfo.st_size > 0 ){ inputFiles.push_back({filePath, fileInfo.st_size}); }
+  }
+
+  if( totalBytes < probeSizeThreshold ){
+    _nbThreadsForLoad_ = 2;
+    LogInfo << "Input files total " << totalBytes
+            << " bytes (< 500 MB): using two readers for event selection and loading; skipping raw I/O probe."
+            << std::endl;
+    return;
+  }
+
+  // Keep at least two readers to overlap I/O with decompression and processing.
+  std::vector<int> candidates;
+  for( int nReaders = 2; nReaders <= std::min(4, maxThreads); ++nReaders ){
+    candidates.push_back(nReaders);
+  }
+  // Above four readers, try 6, 8, 12, 16, 24, ... and the exact limit.
+  for( Long64_t scale = 4; candidates.back() < maxThreads; scale *= 2 ){
+    candidates.push_back(int(std::min(Long64_t(maxThreads), scale + scale / 2)));
+    if( candidates.back() < maxThreads ){
+      candidates.push_back(int(std::min(Long64_t(maxThreads), 2 * scale)));
+    }
+  }
+
+  // Each candidate gets a separate part of every physical file, including
+  // friends. Four rounds use 1 + 2 + 4 + 8 slots: no probe range is read twice.
+  // This reduces warming by our own reads, but cannot bypass an existing OS cache.
+  constexpr Long64_t initialProbeBytes{16LL * 1024 * 1024};
+  constexpr int maxProbeAttempts{4};
+  constexpr Long64_t slotsPerCandidate{(1LL << maxProbeAttempts) - 1};
+  const Long64_t slots = slotsPerCandidate * Long64_t(candidates.size());
+  const Long64_t baseBytes = std::min(initialProbeBytes, totalBytes / slots);
+  LogInfo << "Benchmarking raw input I/O across " << inputFiles.size()
+          << " physical files (main and enabled friends), " << totalBytes << " bytes." << std::endl;
+
+  using Clock = std::chrono::steady_clock;
+  const auto probeStart = Clock::now();
+  std::vector<double> rates(candidates.size());
+  try{
+    for( int round = 0; round < maxProbeAttempts; ++round ){
+      LogInfo << "Raw I/O probe attempt " << round + 1 << "/" << maxProbeAttempts << std::endl;
+      const Long64_t roundSlots = 1LL << round;
+      const Long64_t roundOffset = roundSlots - 1;
+      const Long64_t targetBytes = baseBytes * roundSlots;
+      double shortestSeconds = std::numeric_limits<double>::max();
+      for( size_t iCandidate = 0; iCandidate < candidates.size(); ++iCandidate ){
+        const int nReaders = candidates[iCandidate];
+        const auto start = Clock::now();
+        std::vector<std::future<Long64_t>> readers;
+        // Open independent streams just like the independent TChains used by
+        // the real loader. Every reader also reads its share of the friend files.
+        for( int iReader = 0; iReader < nReaders; ++iReader ){
+          readers.emplace_back(std::async(std::launch::async, [&, iReader]{
+            std::vector<char> buffer(1024 * 1024);
+            Long64_t bytesRead{0};
+            for( const auto& file : inputFiles ){
+              const Long64_t bytes = Long64_t(
+                  static_cast<long double>(targetBytes) * file.size / totalBytes / nReaders
+              );
+              if( bytes == 0 ){ continue; }
+              const long double slot = slotsPerCandidate * iCandidate + roundOffset
+                                       + static_cast<long double>(roundSlots) * iReader / nReaders;
+              const auto offset = static_cast<std::streamoff>(file.size * slot / slots);
+              std::ifstream stream(file.path, std::ios::binary);
+              stream.seekg(offset);
+              Long64_t remaining = bytes;
+              while( remaining > 0 ){
+                const auto chunk = static_cast<std::streamsize>(
+                    std::min(remaining, Long64_t(buffer.size()))
+                );
+                stream.read(buffer.data(), chunk);
+                if( stream.gcount() != chunk ){
+                  throw std::runtime_error("Raw I/O probe could not read " + file.path);
+                }
+                remaining -= chunk;
+              }
+              bytesRead += bytes;
+            }
+            return bytesRead;
+          }));
+        }
+        Long64_t bytesRead{0};
+        // Join every reader before propagating failures (all lambdas reference
+        // the current candidate's locals).
+        std::exception_ptr failure;
+        for( auto& reader : readers ){
+          try{ bytesRead += reader.get(); }
+          catch(...){ if( not failure ){ failure = std::current_exception(); } }
+        }
+        if( failure ){ std::rethrow_exception(failure); }
+        const double seconds = std::chrono::duration<double>(Clock::now() - start).count();
+        shortestSeconds = std::min(shortestSeconds, seconds);
+        rates[iCandidate] = seconds > 0 ? double(bytesRead) / seconds : 0.;
+        LogInfo << "Raw I/O probe: " << nReaders << " reader(s), " << bytesRead
+                << " bytes in " << seconds << " s, " << rates[iCandidate] / 1.e6 << " MB/s." << std::endl;
+      }
+      // Repeat with equal, larger byte budgets for every candidate when reads
+      // were too short. The total bytes are bounded, even on slow storage.
+      if( shortestSeconds >= 0.2
+          or std::chrono::duration<double>(Clock::now() - probeStart).count() >= 2. ){
+        break;
+      }
+      if( round + 1 < maxProbeAttempts ){
+        LogInfo << "Raw I/O probe measurements are shorter than 200 ms; data may be in the filesystem cache"
+                << " (or storage may be very fast). Retrying in different file regions with a larger read volume."
+                << std::endl;
+      }
+      else{
+        LogInfo << "Raw I/O probe reached the maximum of " << maxProbeAttempts
+                << " attempts; short measurements may still be influenced by the filesystem cache." << std::endl;
+      }
+    }
+  }
+  catch( const std::exception& error ){
+    LogWarning << "Raw I/O probe failed: " << error.what()
+               << "; keeping the configured loading thread limit." << std::endl;
+    return;
+  }
+
+  const double threshold = 0.9;
+  const double bestRate = *std::max_element(rates.begin(), rates.end());
+  if( bestRate <= 0 ){ return; }
+  for( size_t iCandidate = 0; iCandidate < candidates.size(); ++iCandidate ){
+    if( rates[iCandidate] < threshold * bestRate ){ continue; }
+    _nbThreadsForLoad_ = candidates[iCandidate];
+    break;
+  }
+  LogInfo << "Raw I/O probe selected " << _nbThreadsForLoad_
+          << " reader(s) for event selection and loading (at least " << threshold*100
+          << "% of best measured throughput)." << std::endl;
 }
 
 void DataDispenser::checkFileDescriptorLimit() const{
@@ -1478,7 +1846,8 @@ void DataDispenser::checkFileDescriptorLimit() const{
 }
 
 int DataDispenser::getNbParallelCpu() const{
-  return GundamGlobals::getNbCpuThreads(_owner_->getNbMaxThreadsForLoad());
+  int nThreads = GundamGlobals::getNbCpuThreads(_owner_->getNbMaxThreadsForLoad());
+  return _nbThreadsForLoad_ > 0 ? std::min(nThreads, _nbThreadsForLoad_) : nThreads;
 }
 const std::string& DataDispenser::getVariableExpression(const std::string& variable_) const {
   return ::getVariableExpression(_cache_, _parameters_.variableDict, variable_);
@@ -1739,7 +2108,7 @@ void DataDispenser::eventSelectionFunction(int iThread_){
 
 }
 
-void DataDispenser::runEventFillThreads(int iThread_){
+void DataDispenser::runEventFillThreads(int iThread_, const std::vector<BinningLookup>& binnings_){
 
   int nThreads = getNbParallelCpu();
   if( iThread_ == -1 ){ iThread_ = 0; nThreads = 1; } // special mode
@@ -1876,7 +2245,7 @@ void DataDispenser::runEventFillThreads(int iThread_){
   // create thread
   std::shared_ptr<std::future<void>> eventFillerThread{nullptr};
   eventFillerThread = std::make_shared<std::future<void>>(
-      std::async( std::launch::async, [this, iThread_]{ this->loadEvent( iThread_ ); } )
+      std::async( std::launch::async, [this, iThread_, &binnings_]{ this->loadEvent(iThread_, binnings_); } )
   );
 
 
@@ -1959,7 +2328,7 @@ void DataDispenser::runEventFillThreads(int iThread_){
   }
 
 }
-void DataDispenser::loadEvent(int iThread_){
+void DataDispenser::loadEvent(int iThread_, const std::vector<BinningLookup>& binnings_){
 
   // shared
   auto& threadSharedData = threadSharedDataList[iThread_];
@@ -1971,6 +2340,17 @@ void DataDispenser::loadEvent(int iThread_){
   eventIndexingBuffer.getIndices().dataset = _owner_->getDataSetIndex();
 
   eventIndexingBuffer.getVariables().setVarNameList(_cache_.varsRequestedForIndexing);
+
+  constexpr int binNotSearched{-2};
+  // Cache positions in the full pavings, including bins with no active dial.
+  std::vector<int> binPositions(binnings_.size(), binNotSearched);
+  auto findBinPosition = [&](BinningId id_){
+    auto& position = binPositions[id_];
+    if( position == binNotSearched ){
+      position = binnings_[id_].findBinIndex(eventIndexingBuffer.getVariables());
+    }
+    return position;
+  };
 
   std::unordered_map<int, size_t> eventByEventDialBuffer{};
   eventByEventDialBuffer.reserve(_cache_.dialCollectionsRefList.size());
@@ -2030,8 +2410,8 @@ void DataDispenser::loadEvent(int iThread_){
     return index;
   };
 
-
-  // Reuse per-worker scratch space; retained event lists contain selected dials only.
+  // Reuse one selection buffer per worker. Copying the selected range into
+  // each cache entry avoids retaining capacity for every possible collection.
   std::vector<EventDialCache::DialIndexCacheEntry> selectedDialIndices;
   selectedDialIndices.reserve(_cache_.dialCollectionsRefList.size());
 
@@ -2261,6 +2641,7 @@ void DataDispenser::loadEvent(int iThread_){
 
       // get sample index / all -1 samples have been ruled out by the chain reader
       const auto& sampleIdxList = _cache_.entrySampleIndexList[eventIndexingBuffer.getIndices().entry];
+      std::fill(binPositions.begin(), binPositions.end(), binNotSearched);
       sampleBinIdxList.clear(); sampleBinIdxList.reserve(sampleIdxList.size());
       sampleWeightList.clear(); sampleWeightList.reserve(sampleIdxList.size());
 
@@ -2269,7 +2650,9 @@ void DataDispenser::loadEvent(int iThread_){
       for( auto& sampleIdx : sampleIdxList ) {
         Sample& eventSample{*_cache_.samplesToFillList[sampleIdx]};
         // look for the bin index
-        eventIndexingBuffer.getIndices().bin = eventSample.getHistogram().findBinIndex(eventIndexingBuffer);
+        const int position = findBinPosition(eventSample.getHistogram().getBinningId());
+        eventIndexingBuffer.getIndices().bin = position == -1 ? -1
+            : eventSample.getHistogram().getBinContextList()[position].getBin().getIndex();
         sampleBinIdxList.emplace_back(eventIndexingBuffer.getIndices().bin);
 
         // No bin found -> warning
@@ -2416,7 +2799,7 @@ void DataDispenser::loadEvent(int iThread_){
 
           const auto dial = eventByEventDialBuffer.find(dialCollectionRef->getIndex());
           if( dial != eventByEventDialBuffer.end() ){
-            selectedDialIndices.push_back({std::size_t(dialCollectionRef->getIndex()), dial->second});
+            selectedDialIndices.push_back({std::size_t(dialCollectionRef->getIndex()), std::size_t(dial->second)});
           }
 
           continue; // skip the rest
@@ -2447,8 +2830,10 @@ void DataDispenser::loadEvent(int iThread_){
         }
         else{
 
+          if( dialCollectionRef->getDialInterfaceList().empty() ){ continue; }
+
           if( dialCollectionRef->getDialInterfaceList().size() == 1
-              and dialCollectionRef->getDialBinSet().getBinList().empty()){
+              and dialCollectionRef->getBinning().empty()){
             // There isn't any binning, and there is only one dial.
             // In this case we don't need to check if the dial is in
             // a bin.
@@ -2459,8 +2844,8 @@ void DataDispenser::loadEvent(int iThread_){
             // to apply the dial to.  Check if the event falls into
             // a bin, and apply the correct binning.  Some events
             // may not be in any bin.
-            auto dialBinIdx = eventIndexingBuffer.getVariables().findBinIndex(
-                dialCollectionRef->getDialBinSet().getBinList());
+            const int position = findBinPosition(dialCollectionRef->getBinningId());
+            const int dialBinIdx = dialCollectionRef->getDialIndexForBin(position);
             if( dialBinIdx != -1 ){
               selectedDialIndices.push_back({std::size_t(iCollection), std::size_t(dialBinIdx)});
             }

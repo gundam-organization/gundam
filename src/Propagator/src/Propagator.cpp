@@ -15,7 +15,6 @@
 
 #include "GenericToolbox.Utils.h"
 
-#include <memory>
 #include <vector>
 
 std::vector<std::pair<std::string, std::string>> Propagator::getMonitorColumns() const {
@@ -107,6 +106,15 @@ void Propagator::initializeImpl(){
   _sampleSet_.initialize();
   _dialManager_.setParametersManager(&_parManager_);
   _dialManager_.initialize();
+  _binningManager_ = {};
+  for( auto& sample : _sampleSet_.getSampleList() ){
+    sample.getHistogram().registerBinning(_binningManager_);
+  }
+  for( auto& collection : _dialManager_.getDialCollectionList() ){
+    collection.registerBinning(_binningManager_);
+  }
+  LogInfo << "Registered " << _binningManager_.size()
+          << " distinct binnings (including the empty binning if present)" << std::endl;
   _eventVariableResponseCache_.prepare(_sampleSet_, _dialManager_.getDialCollectionList());
 
   initializeThreads();
@@ -192,6 +200,9 @@ void Propagator::clearContent(){
   // Keep static dial definitions and reset only load-dependent state.
   _dialManager_.setParametersManager(&_parManager_);
   _dialManager_.clearEventByEventDials();
+  for( auto& collection : _dialManager_.getDialCollectionList() ){
+    if( collection.getBinningId() == invalidBinningId ){ collection.registerBinning(_binningManager_); }
+  }
   _eventVariableResponseCache_.prepare(_sampleSet_, _dialManager_.getDialCollectionList());
 
   // Reset event associations while preserving the configured weight cap.
@@ -215,13 +226,17 @@ void Propagator::propagateParameters(){
   static_cast<void>(result.get());
 }
 
-std::future<bool> Propagator::applyParameters(){
+void Propagator::preparePropagation(bool updateEventVariables_){
   // Make sure the dial state is updated before reweighting and filling the
   // histograms.  This has to be done before the GPU and CPU calculations, and
   // should be shared for both.
   if( _enableEigenToOrigInPropagate_ ){ _parManager_.convertEigenToOrig(); }
   _dialManager_.updateDialState();
-  _eventVariableResponseCache_.update(_eventDialCache_, _sampleSet_, _threadPool_);
+  if( updateEventVariables_ ){ _eventVariableResponseCache_.update(_eventDialCache_, _sampleSet_, _threadPool_); }
+}
+
+std::future<bool> Propagator::applyParameters(){
+  preparePropagation();
 
 #ifdef GUNDAM_USING_CACHE_MANAGER
   // Trigger the reweight on the GPU.  This will fill the histograms, but most

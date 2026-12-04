@@ -20,6 +20,7 @@
 #include <vector>
 #include <map>
 #include <future>
+#include <memory>
 #include <string>
 #include <utility>
 
@@ -47,9 +48,11 @@ public:
   [[nodiscard]] auto getIThrow() const { return _iThrow_; }
   [[nodiscard]] auto isDebugPrintLoadedEvents() const { return _debugPrintLoadedEvents_; }
   [[nodiscard]] auto getDebugPrintLoadedEventsNbPerSample() const { return _debugPrintLoadedEventsNbPerSample_; }
+  [[nodiscard]] const BinningManager& getBinningManager() const{ return _binningManager_; }
   [[nodiscard]] auto& getSampleSet() const { return _sampleSet_; }
   [[nodiscard]] auto& getDialManager() const { return _dialManager_; }
   [[nodiscard]] auto& getEventDialCache() const { return _eventDialCache_; }
+  [[nodiscard]] const EventVariableResponseCache& getEventVariableResponseCache() const { return _eventVariableResponseCache_; }
   [[nodiscard]] auto& getParametersManager() const { return _parManager_; }
   [[nodiscard]] auto& getDialCollectionList() const{ return _dialManager_.getDialCollectionList(); }
   [[nodiscard]] auto& getParameterInjectorMc() const { return _parameterInjectorMc_; }
@@ -94,6 +97,10 @@ public:
   /// may cause a wait.  The future will be valid if the calculation was
   /// successfully started, true if the calculation has completed correctly,
   /// and false if the calculation started correctly, but failed.
+  /// Backends which own observable propagation pass false to retain the
+  /// prepared parameter/dial inputs without running host variable/bin updates.
+  void preparePropagation(bool updateEventVariables_ = true);
+  void invalidateVariableResponses(){ _eventVariableResponseCache_.invalidateState(); }
   std::future<bool> applyParameters();
 
   /// With updateDials=true, also update variable responses and dynamic binning.
@@ -148,6 +155,7 @@ private:
   int _iThrow_{-1};
 
   // Sub-layers
+  BinningManager _binningManager_{};
   SampleSet _sampleSet_{};
   EventDialCache _eventDialCache_{};
   EventVariableResponseCache _eventVariableResponseCache_{};

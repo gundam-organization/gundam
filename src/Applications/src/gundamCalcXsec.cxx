@@ -5,10 +5,15 @@
 #include "RootUtils.h"
 #include "FitterEngine.h"
 #include "ConfigUtils.h"
+#include "CliConfigOverride.h"
+#ifdef GUNDAM_USING_BACKENDS
+#include "BackendFactory.h"
+#endif
 
 #include "Logger.h"
 #include "CmdLineParser.h"
 #include "GenericToolbox.Root.h"
+#include "GenericToolbox.String.h"
 #include "GenericToolbox.Utils.h"
 
 #include <TFile.h>
@@ -36,6 +41,10 @@ int main(int argc, char** argv){
   clParser.addOption("fitterFile", {"-f"}, "Specify the fitter output file");
   clParser.addOption("outputFile", {"-o", "--out-file"}, "Specify the CalcXsec output file");
   clParser.addOption("nbThreads", {"-t", "--nb-threads"}, "Specify nb of parallel threads");
+#ifdef GUNDAM_USING_BACKENDS
+  const auto backendChoices = GenericToolbox::joinVectorString(Backends::getCompiledBackendNames(), "/");
+  clParser.addOption("backend", {"--backend"}, "Enable and select the computation backend (" + backendChoices + ")");
+#endif
   clParser.addOption("nToys", {"-n"}, "Specify number of toys");
   clParser.addOption("randomSeed", {"-s", "--seed"}, "Set random seed");
 
@@ -146,6 +155,7 @@ int main(int argc, char** argv){
     // Defining signal samples
     cHandler.override( xsecConfig.getConfig() );
 
+    CliConfigOverride::applyConfigOverride(clParser, cHandler.getConfig());
     engineConfig.setConfig(cHandler.getConfig());
   }
 
@@ -203,9 +213,9 @@ int main(int argc, char** argv){
                                                       }
                           ));
 
-    LogThrowIf(foundDialCollection->getDialBinSet().getBinList().empty(), "Could not find binning");
+    LogThrowIf(foundDialCollection->getBinning().empty(), "Could not find binning");
     auto sampleConfig = sample.getConfig().getConfig();
-    sampleConfig["binning"] = foundDialCollection->getDialBinSet().getConfig().getConfig();
+    sampleConfig["binning"] = foundDialCollection->getDialBinningConfig().getConfig();
     auto sampleName = sample.getName();
     sample.configure(ConfigReader(sampleConfig));
     sample.setName(sampleName);
@@ -314,6 +324,29 @@ int main(int argc, char** argv){
 
 
 
+#ifdef GUNDAM_USING_BACKENDS
+  auto& backendsManager = fitter.getBackendsManager();
+  if( clParser.isOptionTriggered("backend") ){
+    backendsManager.setLikelihoodInterfacePtr(&fitter.getLikelihoodInterface());
+    backendsManager.setMaterializeOutputList({Backends::OutputRequest::EventState});
+    backendsManager.initialize();
+  }
+#endif
+
+  const auto propagateParameters = [&]{
+#ifdef GUNDAM_USING_BACKENDS
+    if( backendsManager.hasBackend() ){
+      auto propagation = backendsManager.propagate();
+      LogThrowIf(not propagation.valid() or not propagation.get().isValid,
+                 "The selected backend could not propagate the cross-section parameters.");
+      backendsManager.materialize(Backends::OutputRequest::EventWeights);
+      backendsManager.materialize(Backends::OutputRequest::Histograms);
+      return;
+    }
+#endif
+    propagator.propagateParameters();
+  };
+
   // Creating output file
   std::string outFilePath{};
   if( clParser.isOptionTriggered("outputFile") ){ outFilePath = clParser.getOptionVal<std::string>("outputFile"); }
@@ -419,8 +452,10 @@ int main(int argc, char** argv){
 
         // do we skip this bin? if not, apply coefficient
         bool skipBin{true};
-        for( size_t iParBin = 0 ; iParBin < dialCollectionPtr->getDialBinSet().getBinList().size() ; iParBin++ ){
-          const Bin& parBin = dialCollectionPtr->getDialBinSet().getBinList()[iParBin];
+        for( size_t iParBin = 0 ; iParBin < dialCollectionPtr->getBinning().size() ; iParBin++ ){
+          const int dialIndex = dialCollectionPtr->getDialIndexForBin(iParBin);
+          if( dialIndex < 0 ){ continue; }
+          const Bin& parBin = dialCollectionPtr->getBinning()[iParBin];
 
           bool isParBinValid{true};
 
@@ -439,7 +474,7 @@ int main(int argc, char** argv){
 
           if( isParBinValid ){
             // ok, then apply the weight
-            binValue *= dialCollectionPtr->getSupervisedParameterSet()->getParameterList()[iParBin].getParameterValue();
+            binValue *= dialCollectionPtr->getSupervisedParameterSet()->getParameterList()[dialIndex].getParameterValue();
 
             skipBin = false;
             break;
@@ -657,7 +692,7 @@ int main(int argc, char** argv){
 
   auto getBinVolume = [](const CrossSectionData& xsec_, int iBin_){
     double volume{1};
-    const auto& bin = xsec_.samplePtr->getHistogram().getBinContextList()[iBin_].bin;
+    const auto& bin = xsec_.samplePtr->getHistogram().getBinContextList()[iBin_].getBin();
     for( const auto& edges : bin.getEdgesList() ){
       if( edges.isConditionVar ){ continue; }
       if( GenericToolbox::doesElementIsInVector(edges.varName, xsec_.normList,
@@ -729,7 +764,7 @@ int main(int argc, char** argv){
   {
     LogNotice << "Calculating weight at best-fit" << std::endl;
     for( auto& parSet : propagator.getParametersManager().getParameterSetsList() ){ parSet.moveParametersToPrior(); }
-    propagator.propagateParameters();
+    propagateParameters();
     writeBinDataFct(false);
     xsecAtBestFitTree->Fill();
     GenericToolbox::writeInTFileWithObjTypeExt( GenericToolbox::mkdirTFile(calcXsecDir, "throws"), xsecAtBestFitTree );
@@ -781,7 +816,7 @@ int main(int argc, char** argv){
     throwTimer.stop();
 
     propagateTimer.start();
-    propagator.propagateParameters();
+    propagateParameters();
 
     if( enableStatThrowInToys ){
       for( auto& xsec : crossSectionDataList ){
@@ -838,8 +873,8 @@ int main(int argc, char** argv){
     for( int iBin = 0 ; iBin < xsec.samplePtr->getHistogram().getNbBins() ; iBin++ ){
       iBinSampleGlobal++;
 
-      std::string binTitle = xsec.samplePtr->getHistogram().getBinContextList()[iBin].bin.getSummary();
-      double binVolume = xsec.samplePtr->getHistogram().getBinContextList()[iBin].bin.getVolume();
+      std::string binTitle = xsec.samplePtr->getHistogram().getBinContextList()[iBin].getBin().getSummary();
+      double binVolume = xsec.samplePtr->getHistogram().getBinContextList()[iBin].getBin().getVolume();
 
       xsec.histogram.SetBinContent( 1+iBin, (*meanValuesVector)[iBinSampleGlobal] );
       xsec.histogram.SetBinError( 1+iBin, std::sqrt( (*globalCovMatrix)[iBinSampleGlobal][iBinSampleGlobal] ) );

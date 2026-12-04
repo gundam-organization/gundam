@@ -20,7 +20,7 @@ namespace LoaderUtils{
     size_t nVars{dst_.getVariables().getNameListPtr()->size()};
     for( size_t iVar = 0 ; iVar < nVars ; iVar++ ){
       auto& var{src_.getVariables().fetchVariable( dst_.getVariables().getNameListPtr()->at(iVar) )};
-      dst_.getVariables().getVarList()[iVar].set( var.get() );
+      dst_.getVariables().setValue(iVar, var.get());
     }
   }
   void copyData(Event& event_, const std::vector<const GenericToolbox::TreeBuffer::ExpressionBuffer*>& expList_){
@@ -32,7 +32,7 @@ namespace LoaderUtils{
   std::vector<std::string> getRelevantVarNames(const std::vector<Histogram::BinContext>& binList_){
     std::vector<std::string> relevantVarNames;
     for( auto& bin : binList_ ){
-      for( auto& edges : bin.bin.getEdgesList() ) {
+      for( auto& edges : bin.getBin().getEdgesList() ) {
         GenericToolbox::addIfNotInVector(edges.varName, relevantVarNames);
       }
     }

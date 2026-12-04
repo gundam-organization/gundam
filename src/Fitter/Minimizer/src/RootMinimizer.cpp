@@ -37,6 +37,7 @@ void RootMinimizer::configureImpl(){
 
   _config_.defineFields({
     {"monitorGradientDescent"},
+    {"useAnalyticGradient"},
     {"minimizer"},
     {"algorithm"},
     {"strategy"},
@@ -58,6 +59,11 @@ void RootMinimizer::configureImpl(){
   });
   _config_.checkConfiguration();
 
+  if( const auto* option = _config_.getJsonEntry("useAnalyticGradient") ){
+    LogThrowIf(not option->is_boolean(), "useAnalyticGradient must be a boolean.");
+  }
+  _useAnalyticGradient_ = false;
+  _config_.fillValue(_useAnalyticGradient_, "useAnalyticGradient");
   _config_.fillValue(gradientDescentMonitor.isEnabled, "monitorGradientDescent");
   _config_.fillValue(_minimizerType_, "minimizer");
   _config_.fillValue(_minimizerAlgo_, "algorithm");
@@ -88,8 +94,22 @@ void RootMinimizer::configureImpl(){
   _config_.fillValue(_restoreStepSizeBeforeHesse_, "restoreStepSizeBeforeHesse");
 
 }
+void RootMinimizer::setMinimizerFunction(){
+  if( _useAnalyticGradient_ ){ _rootMinimizer_->SetFunction(_gradientFunctor_); }
+  else { _rootMinimizer_->SetFunction(_functor_); }
+}
+
 void RootMinimizer::initializeImpl(){
   MinimizerBase::initializeImpl();
+  _nbGradientCalls_ = 0;
+  if( _useAnalyticGradient_ ){
+    LogThrowIf(_minimizerType_ != "Minuit2", "useAnalyticGradient currently requires Minuit2.");
+#ifdef GUNDAM_USING_BACKENDS
+    if( getOwner().getBackendsManager().hasBackend() ){ getOwner().getBackendsManager().validateLikelihoodGradient(); }
+    else
+#endif
+    { getLikelihoodInterface().validateWeightGradient(); }
+  }
 
   if( gradientDescentMonitor.isEnabled ){
     _monitor_.convergenceMonitor.defineNewQuantity({ "LastStep", "Last step descent", [&](GenericToolbox::VariableMonitor& v){
@@ -135,7 +155,17 @@ void RootMinimizer::initializeImpl(){
   }
 
   _functor_ = ROOT::Math::Functor(this, &RootMinimizer::evalFit, getMinimizerFitParameterPtr().size());
-  _rootMinimizer_->SetFunction( _functor_ );
+  if( _useAnalyticGradient_ ){
+    _gradientFunctor_ = ROOT::Math::GradFunctor(
+        [this](const double* parameters_){ return evalFit(parameters_); },
+        getMinimizerFitParameterPtr().size(),
+        [this](const double* parameters_, double* gradient_){
+          ++_nbGradientCalls_;
+          evalFitGradientAt(parameters_, gradient_);
+        });
+    LogInfo << "Minuit2 will use the supplied likelihood gradient." << std::endl;
+  }
+  setMinimizerFunction();
   _rootMinimizer_->SetStrategy(_strategy_);
   _rootMinimizer_->SetPrintLevel(_printLevel_);
   _rootMinimizer_->SetTolerance(_tolerance_);
@@ -287,6 +317,7 @@ void RootMinimizer::minimize(){
   minimizationStopWatch.start();
 
   int nbFitCallOffset = getMonitor().nbEvalLikelihoodCalls;
+  const auto nbGradientCallOffset = _nbGradientCalls_;
   LogInfo << "Fit call offset: " << nbFitCallOffset << std::endl;
 
   dumpFitParameterSettings();
@@ -308,7 +339,7 @@ void RootMinimizer::minimize(){
     simplexOptions.SetMinimizerType(_minimizerType_.c_str());
     simplexOptions.SetMinimizerAlgorithm("Simplex");
     _rootMinimizer_->SetOptions(simplexOptions); // Includes objective function precision.
-    _rootMinimizer_->SetFunction(_functor_);
+    setMinimizerFunction();
     _rootMinimizer_->SetMaxFunctionCalls(_simplexMaxFcnCalls_);
     _rootMinimizer_->SetTolerance(_tolerance_ * _simplexToleranceLoose_);
     _rootMinimizer_->SetStrategy(_simplexStrategy_);
@@ -374,8 +405,13 @@ void RootMinimizer::minimize(){
 
   int nbMinimizeCalls = getMonitor().nbEvalLikelihoodCalls - nbFitCallOffset;
 
-  LogInfo << getMonitor().convergenceMonitor.generateMonitorString(); // lasting printout
   LogInfo << "Minimization ended after " << nbMinimizeCalls << " calls." << std::endl;
+  const auto parametersAtLimits = getBestFitParametersAtLimits();
+  LogWarningIf(not parametersAtLimits.empty())
+      << "Post-fit parameters at their limits:" << parametersAtLimits << std::endl;
+  if( _useAnalyticGradient_ ){
+    LogInfo << "Supplied gradient calls: " << _nbGradientCalls_ - nbGradientCallOffset << std::endl;
+  }
   if(_minimizerType_ == "Minuit" or _minimizerType_ == "Minuit2") LogInfo << "Status code: " << GundamUtils::minuitStatusCodeStr.at(postfitCache.status) << std::endl;
   else LogInfo << "Status code: " << postfitCache.status << std::endl;
   if(_minimizerType_ == "Minuit" or _minimizerType_ == "Minuit2") LogInfo << "Covariance matrix status code: " << GundamUtils::covMatrixStatusCodeStr.at(postfitCache.covarianceStatus) << std::endl;
@@ -384,6 +420,43 @@ void RootMinimizer::minimize(){
   // Make sure we are on the right spot
   updateCacheToBestfitPoint();
   updateBestfitCovCache();
+
+#ifdef GUNDAM_USING_BACKENDS
+  // Reporting below reads host events and histograms, while the fit may have
+  // kept its propagated state exclusively in the backend.
+  auto& backendsManager = getOwner().getBackendsManager();
+  if( backendsManager.hasBackend() ){
+    if( backendsManager.getEngineView().propagation.requiresEventBinning() ){
+      backendsManager.materialize(Backends::OutputRequest::EventState);
+    }
+    backendsManager.materialize(Backends::OutputRequest::EventWeights);
+    backendsManager.materialize(Backends::OutputRequest::Histograms);
+  }
+#endif
+
+  // The convergence monitor is sampled during minimization and can still
+  // describe an earlier callback. Report the live buffers only after restoring
+  // the best-fit point and materializing backend outputs used by reporting.
+  const auto& bestFitLikelihood = getLikelihoodInterface().getBuffer();
+  const double likelihoodDifference = bestFitLikelihood.totalLikelihood - postfitCache.minValue;
+  const double comparisonTolerance = 1.e-8 * std::max(
+      1., std::max(std::abs(postfitCache.minValue), std::abs(bestFitLikelihood.totalLikelihood)));
+  std::ostringstream bestFitSummary;
+  bestFitSummary << std::setprecision(std::numeric_limits<double>::max_digits10)
+                 << "Best-fit likelihood:"
+                 << "\n  Minuit FVAL: " << postfitCache.minValue << "(reduced: " << postfitCache.minValue/(fetchNbDegreeOfFreedom()) << ")"
+                 << "\n  Re-evaluated total: " << bestFitLikelihood.totalLikelihood
+                 << "\n  Statistical: " << bestFitLikelihood.statLikelihood
+                 << "\n  Penalty: " << bestFitLikelihood.penaltyLikelihood
+                 << "\n  Difference (total - FVAL): " << likelihoodDifference
+                 << "\n  Comparison tolerance: " << comparisonTolerance;
+  LogInfo << bestFitSummary.str() << std::endl;
+  if( not std::isfinite(postfitCache.minValue) or not bestFitLikelihood.isValid()
+      or std::abs(likelihoodDifference) > comparisonTolerance ){
+    LogWarning << "Re-evaluated best-fit likelihood does not match Minuit FVAL. "
+             << "Check propagation and backend synchronization; see best-fit likelihood summary above."
+             << std::endl;
+  }
 
   // export bf point
   getOwner().getOutputDirectory().write([&](TDirectory* saveDir){
@@ -509,6 +582,11 @@ void RootMinimizer::calcErrors(){
 
   // Probe the point reported by the minimizer, independently of its last FCN call.
   updateBestfitPointCache();
+  if( _errorAlgo_ == "Hesse" ){
+    const auto parametersAtLimits = getBestFitParametersAtLimits();
+    LogThrowIf(not parametersAtLimits.empty(),
+        "Cannot run HESSE with post-fit parameters at their limits:" << parametersAtLimits);
+  }
   updateCacheToBestfitPoint();
   checkFlatDirections();
 
@@ -633,7 +711,7 @@ int RootMinimizer::checkFlatDirections(){
   }
   LogInfo << "Checking LLH flat directions..." << std::endl;
   const auto evaluate = [this](){
-    getLikelihoodInterface().propagateAndEvalLikelihood();
+    getOwner().evaluateLikelihood();
     return getLikelihoodInterface().getLastLikelihood();
   };
 
@@ -852,6 +930,7 @@ void RootMinimizer::saveMinimizerSettings( TDirectory* saveDir_) const {
 
   GenericToolbox::writeInTFileWithObjTypeExt( saveDir_, TNamed("minimizerType", _minimizerType_.c_str()) );
   GenericToolbox::writeInTFileWithObjTypeExt( saveDir_, TNamed("minimizerAlgo", _minimizerAlgo_.c_str()) );
+  GenericToolbox::writeInTFileWithObjTypeExt( saveDir_, TNamed("useAnalyticGradient", std::to_string(_useAnalyticGradient_).c_str()) );
   GenericToolbox::writeInTFileWithObjTypeExt( saveDir_, TNamed("strategy", std::to_string(_strategy_).c_str()) );
   GenericToolbox::writeInTFileWithObjTypeExt( saveDir_, TNamed("printLevel", std::to_string(_printLevel_).c_str()) );
   GenericToolbox::writeInTFileWithObjTypeExt( saveDir_, TNamed("targetEDM", std::to_string(this->getTargetEdm()).c_str()) );
@@ -1612,6 +1691,40 @@ void RootMinimizer::writePostFitData( TDirectory* saveDir_) {
 
   } // parSet
 }
+std::string RootMinimizer::getBestFitParametersAtLimits() const{
+  std::ostringstream summary;
+  summary << std::setprecision(std::numeric_limits<double>::max_digits10);
+  for( std::size_t iPar = 0; iPar < postfitCache.bestfitPoint.size(); ++iPar ){
+    if( _rootMinimizer_->IsFixedVariable(iPar) ){ continue; }
+    const auto& par = *getMinimizerFitParameterPtr()[iPar];
+    const auto& limits = par.getParameterLimits();
+    const double fitValue = postfitCache.bestfitPoint[iPar];
+    if( limits.isUnbounded() or not std::isfinite(fitValue) ){ continue; }
+
+    // Compare in the coordinates used by ROOT to avoid rounding from denormalization.
+    auto fitLimits = limits;
+    double fitStep = par.getStepSize();
+    if( useNormalizedFitSpace() ){
+      fitLimits.min = ParameterSet::toNormalizedParValue(limits.min, par);
+      fitLimits.max = ParameterSet::toNormalizedParValue(limits.max, par);
+      fitStep = ParameterSet::toNormalizedParRange(fitStep, par);
+    }
+    // Minuit's internal transformation can return a point slightly inside a bound.
+    const double scale = std::isfinite(fitLimits.min) and std::isfinite(fitLimits.max)
+        ? fitLimits.max - fitLimits.min : std::abs(fitStep);
+    const double tolerance = 1.e-6 * scale;
+    const auto atLimit = [&](double limit_){
+      return std::isfinite(limit_) and
+          (fitValue == limit_ or std::abs(fitValue - limit_) <= tolerance);
+    };
+    if( atLimit(fitLimits.min) or atLimit(fitLimits.max) ){
+      const double value = useNormalizedFitSpace() ? ParameterSet::toRealParValue(fitValue, par) : fitValue;
+      summary << "\n  " << par.getFullTitle() << " (value " << value << ", limits " << limits << ")";
+    }
+  }
+  return summary.str();
+}
+
 void RootMinimizer::updateCacheToBestfitPoint(){
   LogThrowIf(postfitCache.bestfitPoint.empty(), "Best-fit point cache is empty.");
 
@@ -1695,20 +1808,14 @@ void RootMinimizer::saveGradientSteps(TDirectory* saveDir){
   nPointsPerStep = std::min(nPointsPerStep, maxNbPoints/int(gradientDescentMonitor.stepPointList.size()));
   if( nPointsPerStep <= 1 ){ nPointsPerStep = 2; }
 
-  // make sure the parameter states get restored as we leave
+  const auto progressPrefix = LogInfo.getPrefixString();
+  Logger::ScopedMute muteLogger;
+
+  // Restore parameter values before the mute guard restores the logging state.
   auto currentParState = getModelPropagator().getParametersManager().exportParameterInjectorConfig();
   GenericToolbox::ScopedGuard g{
-      [&](){
-        ParametersManager::muteLogger();
-        ParameterSet::muteLogger();
-        ParameterScanner::muteLogger();
-      },
-      [&](){
-        getModelPropagator().getParametersManager().injectParameterValues( currentParState );
-        ParametersManager::unmuteLogger();
-        ParameterSet::unmuteLogger();
-        ParameterScanner::unmuteLogger();
-      }
+      [](){},
+      [&](){ getModelPropagator().getParametersManager().injectParameterValues(currentParState); }
   };
 
   // load starting point
@@ -1716,13 +1823,11 @@ void RootMinimizer::saveGradientSteps(TDirectory* saveDir){
 
   std::vector<ParameterScanner::GraphEntry> globalGraphList;
   for(size_t iGradStep = 0 ; iGradStep < gradientDescentMonitor.stepPointList.size() ; iGradStep++ ){
-    GenericToolbox::displayProgressBar(iGradStep, gradientDescentMonitor.stepPointList.size(), LogInfo.getPrefixString() + "Saving gradient steps...");
+    GenericToolbox::displayProgressBar(iGradStep, gradientDescentMonitor.stepPointList.size(), progressPrefix + "Saving gradient steps...");
 
-    // why do we need to remute the logger at each loop??
-    ParameterSet::muteLogger(); Propagator::muteLogger(); ParametersManager::muteLogger();
     getModelPropagator().getParametersManager().injectParameterValues(gradientDescentMonitor.stepPointList[iGradStep].parState );
 
-    getLikelihoodInterface().propagateAndEvalLikelihood();
+    getOwner().evaluateLikelihood();
 
     if( not GundamGlobals::isLightOutputMode() and gradientDescentMonitor.writeGradientSteps ) {
       auto outDir = GenericToolbox::mkdirTFile(saveDir, Form("fit/gradient/steps/step_%i", int(iGradStep)));
