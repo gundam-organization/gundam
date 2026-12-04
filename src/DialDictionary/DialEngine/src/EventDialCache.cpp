@@ -12,7 +12,57 @@
 #include "Logger.h"
 
 #include <algorithm>
+#include <cstring>
+#include <mutex>
 #include <unordered_map>
+
+namespace {
+  struct CompositeResponses {
+    explicit CompositeResponses(std::shared_ptr<const CompositeDial> graph_) : graph(std::move(graph_)) {}
+
+    double eval(const DialInputBuffer& input_, std::size_t output_){
+      std::lock_guard<std::mutex> lock(mutex);
+      const auto& values = input_.getInputBuffer();
+      const bool sameValues = values.size() == inputs.size() and
+          (values.empty() or std::memcmp(values.data(), inputs.data(), values.size() * sizeof(double)) == 0);
+      if( responses.empty() or revision != input_.getRevision() or not sameValues ){
+        auto updated = graph->evalOutputs(input_);
+        inputs = values;
+        responses = std::move(updated);
+        revision = input_.getRevision();
+      }
+      return responses.at(output_);
+    }
+
+    std::shared_ptr<const CompositeDial> graph;
+    std::mutex mutex;
+    std::uint64_t revision{0};
+    std::vector<double> inputs;
+    std::vector<double> responses;
+  };
+
+  class CompositeOutputDial : public DialBase {
+  public:
+    CompositeOutputDial(std::shared_ptr<CompositeResponses> responses_, std::size_t output_)
+        : _responses_(std::move(responses_)), _output_(output_) {}
+
+    std::unique_ptr<DialBase> clone() const override { return std::make_unique<CompositeOutputDial>(*this); }
+    std::string getDialTypeName() const override { return "CompositeOutput"; }
+    double evalResponse(const DialInputBuffer& input_) const override { return _responses_->eval(input_, _output_); }
+    bool hasAnalyticGradient() const override { return _responses_->graph->hasAnalyticGradient(); }
+    std::vector<double> evalGradients(const DialInputBuffer& input_) const override {
+      const auto& graph = *_responses_->graph;
+      return graph.evalOutputGradients(input_, graph.getOutputs().at(_output_).nodeIndex);
+    }
+    double evalGradient(const DialInputBuffer& input_, int index_) const override {
+      return evalGradients(input_).at(index_);
+    }
+
+  private:
+    std::shared_ptr<CompositeResponses> _responses_;
+    std::size_t _output_;
+  };
+}
 
 
 size_t EventDialCache::getCacheMemorySize() const{
@@ -97,15 +147,13 @@ void EventDialCache::buildReferenceCache( SampleSet& sampleSet_, std::vector<Dia
 
   }
 
-  auto countValidDials = [&](std::vector<DialIndexCacheEntry>& dialIndices_){
-    return std::count_if(dialIndices_.begin(), dialIndices_.end(),
-      [&]( DialIndexCacheEntry& dialIndex_){
-        if( dialIndex_.collectionIndex == size_t(-1) ){ return false; }
-        if( dialIndex_.interfaceIndex == size_t(-1) ){ return false; }
-        if( dialCollectionList_.at(dialIndex_.collectionIndex).isCompositeNode() ){ return false; }
-        return true;
-      });
-  };
+  std::vector<std::size_t> responseCounts(dialCollectionList_.size());
+  for( std::size_t index = 0; index < dialCollectionList_.size(); ++index ){
+    auto& collection = dialCollectionList_[index];
+    if( collection.isCompositeNode() or collection.getDialInterfaceList().empty() ){ continue; }
+    const auto* graph = dynamic_cast<const CompositeDial*>(collection.getDialInterfaceList().front().getDialBaseRef());
+    responseCounts[index] = graph != nullptr and not graph->getOutputs().empty() ? graph->getOutputs().size() : 1;
+  }
 
   LogInfo << "Filling up the " << nCacheSlots << " cache dial with references..." << std::endl;
   _cache_.reserve( nCacheSlots );
@@ -124,7 +172,12 @@ void EventDialCache::buildReferenceCache( SampleSet& sampleSet_, std::vector<Dia
           );
 
       // make sure we don't need extra allocation while emplace_back
-      cacheEntry.dialResponseCacheList.reserve( countValidDials(indexCache.dials) );
+      std::size_t responseCount = 0;
+      for( const auto& dial : indexCache.dials ){
+        if( dial.collectionIndex == size_t(-1) or dial.interfaceIndex == size_t(-1) ){ continue; }
+        responseCount += responseCounts.at(dial.collectionIndex);
+      }
+      cacheEntry.dialResponseCacheList.reserve(responseCount);
 
       std::unordered_map<size_t, std::shared_ptr<DialInterface>> boundInterfaces;
       auto bindInterface = [&](auto&& bindInterface_, size_t collectionIndex_, size_t interfaceIndex_,
@@ -166,6 +219,35 @@ void EventDialCache::buildReferenceCache( SampleSet& sampleSet_, std::vector<Dia
       };
 
       std::shared_ptr<EventVariableResponses> variableResponses;
+      auto addResponse = [&](DialInterface& interface_, const std::string& variable_,
+                             DialCollection::VariableResponseMode mode_){
+        cacheEntry.dialResponseCacheList.emplace_back(interface_);
+        if( variable_.empty() ){ return; }
+        _hasVariableResponses_ = true;
+        if( variableResponses == nullptr ){ variableResponses = std::make_shared<EventVariableResponses>(); }
+        const auto responseIndex = cacheEntry.dialResponseCacheList.size() - 1;
+        variableResponses->dialIndices.push_back(responseIndex);
+        auto& variables = cacheEntry.event->getVariables();
+        int variableIndex = variables.findVarIndex(variable_);
+        auto& responses = variableResponses->targets;
+        auto target = std::find_if(responses.begin(), responses.end(), [&](const VariableResponseCache& response_){
+          return response_.variableIndex == variableIndex;
+        });
+        if( target == responses.end() ){
+          responses.emplace_back();
+          target = responses.end() - 1;
+          target->variableIndex = variableIndex;
+          target->referenceValue = variables.getDouble(variableIndex);
+        }
+        if( mode_ == DialCollection::VariableResponseMode::Multiply ){ target->multiplyDials.push_back(responseIndex); }
+        else if( mode_ == DialCollection::VariableResponseMode::Add ){ target->addDials.push_back(responseIndex); }
+        else{
+          LogThrowIf(target->overrideDial != std::size_t(-1),
+                     "Multiple Override dials for variable \"" << variable_
+                     << "\" on event " << *cacheEntry.event);
+          target->overrideDial = responseIndex;
+        }
+      };
       // filling up the dial references
       for( auto& dialIndex : indexCache.dials ){
         if( dialIndex.collectionIndex == size_t(-1) or dialIndex.interfaceIndex == size_t(-1) ){ continue; }
@@ -186,40 +268,30 @@ void EventDialCache::buildReferenceCache( SampleSet& sampleSet_, std::vector<Dia
         }
 
         auto* interface = bindInterface(bindInterface, dialIndex.collectionIndex, dialIndex.interfaceIndex, false);
+        if( const auto graph = std::dynamic_pointer_cast<const CompositeDial>(interface->getDial().dialPtr);
+            graph != nullptr and not graph->getOutputs().empty() ){
+          static const DialResponseSupervisor variableSupervisor;
+          auto responses = std::make_shared<CompositeResponses>(graph);
+          for( std::size_t iOutput = 0; iOutput < graph->getOutputs().size(); ++iOutput ){
+            const auto& output = graph->getOutputs()[iOutput];
+            auto projection = std::make_shared<DialInterface>();
+            projection->setDial(DialBaseObject(std::make_unique<CompositeOutputDial>(responses, iOutput)));
+            projection->setInputBufferRef(interface->getInputBufferRef());
+            projection->setResponseSupervisorRef(output.variable.empty() ? interface->getResponseSupervisorRef()
+                                                                         : &variableSupervisor);
+            addResponse(*projection, output.variable, DialCollection::VariableResponseMode::toEnum(output.mode));
+            cacheEntry.boundDialInterfaces.push_back(std::move(projection));
+          }
+          continue;
+        }
         auto bound = boundInterfaces.find(dialIndex.collectionIndex);
         if( bound != boundInterfaces.end() ){
           // Child interfaces are needed only while binding. Composite nodes
           // retain their dials, supervisors and input mappings directly.
           cacheEntry.boundDialInterfaces.emplace_back(bound->second);
         }
-        cacheEntry.dialResponseCacheList.emplace_back(*interface);
         const auto& collection = dialCollectionList_.at(dialIndex.collectionIndex);
-        if( collection.getApplyToVariable().empty() ){ continue; }
-        _hasVariableResponses_ = true;
-        if( variableResponses == nullptr ){ variableResponses = std::make_shared<EventVariableResponses>(); }
-        const auto responseIndex = cacheEntry.dialResponseCacheList.size() - 1;
-        variableResponses->dialIndices.push_back(responseIndex);
-        auto& variables = cacheEntry.event->getVariables();
-        int variableIndex = variables.findVarIndex(collection.getApplyToVariable());
-        auto& responses = variableResponses->targets;
-        auto target = std::find_if(responses.begin(), responses.end(), [&](const VariableResponseCache& response_){
-          return response_.variableIndex == variableIndex;
-        });
-        if( target == responses.end() ){
-          responses.emplace_back();
-          target = responses.end() - 1;
-          target->variableIndex = variableIndex;
-          target->referenceValue = variables.getDouble(variableIndex);
-        }
-        auto mode = collection.getVariableResponseMode();
-        if( mode == DialCollection::VariableResponseMode::Multiply ){ target->multiplyDials.push_back(responseIndex); }
-        else if( mode == DialCollection::VariableResponseMode::Add ){ target->addDials.push_back(responseIndex); }
-        else{
-          LogThrowIf(target->overrideDial != std::size_t(-1),
-                     "Multiple Override dials for variable \"" << collection.getApplyToVariable()
-                     << "\" on event " << *cacheEntry.event);
-          target->overrideDial = responseIndex;
-        }
+        addResponse(*interface, collection.getApplyToVariable(), collection.getVariableResponseMode());
       }
       cacheEntry.variableResponses = std::move(variableResponses);
       // Release consumed index buffers while constructing the final cache.

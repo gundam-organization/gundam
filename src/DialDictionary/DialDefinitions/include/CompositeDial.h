@@ -19,6 +19,11 @@ class DialCollection;
 // the ordinary dial selected for that event by DataDispenser.
 class CompositeDial : public DialBase {
 public:
+  struct Output {
+    int nodeIndex;
+    std::string variable;
+    std::string mode;
+  };
   struct Input {
     std::string name;
     int bufferIndex{-1};
@@ -69,6 +74,10 @@ public:
   }
   [[nodiscard]] const auto& getNodes() const { return _definition_->nodes; }
   [[nodiscard]] const auto& getEvaluationOrder() const { return _definition_->evaluationOrder; }
+  [[nodiscard]] const auto& getOutputs() const { return _definition_->outputs; }
+  [[nodiscard]] std::vector<double> evalOutputs(const DialInputBuffer& input_) const;
+  [[nodiscard]] std::vector<double> evalOutputGradients(const DialInputBuffer& input_, int nodeIndex_) const;
+  void prepareEventInputs(const std::vector<DialCollection>& collections_);
   [[nodiscard]] int getOutputIndex() const { return _outputIndex_; }
   [[nodiscard]] bool isBound() const { return _isBound_; }
   [[nodiscard]] int getInputCount() const { return _inputCount_; }
@@ -81,6 +90,8 @@ public:
 private:
   [[nodiscard]] DialInputBuffer makeNodeInputs(const Node& node_, const NodeBinding& binding_, const DialInputBuffer& input_,
       const std::vector<double>& responses_, std::vector<double>* mirrorGradients_ = nullptr) const;
+  [[nodiscard]] std::vector<double> evalNodes(const DialInputBuffer& input_) const;
+  [[nodiscard]] DialInputBuffer bindEventInputs(int index_, const DialInputBuffer& input_) const;
   int _inputCount_{0};
   int _outputIndex_{-1};
   bool _isBound_{false};
@@ -89,6 +100,13 @@ private:
   struct Definition {
     std::vector<Node> nodes;
     std::vector<int> evaluationOrder;
+    std::vector<Output> outputs;
+    struct EventInput {
+      std::string name;
+      DialInputBuffer::ParameterReference::MirrorEdges mirror;
+    };
+    std::vector<EventInput> eventInputs;
+    std::vector<std::vector<std::size_t>> eventInputIndices;
   };
   std::shared_ptr<Definition> _definition_{std::make_shared<Definition>()};
   std::vector<NodeBinding> _nodeBindings_;

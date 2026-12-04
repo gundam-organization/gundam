@@ -72,6 +72,10 @@ void DialManager::configureImpl(){
     auto& collection = _dialCollectionList_[iCollection];
     if( not collection.isEnabled() or collection.getDialType() != DialCollection::DialType::Composite ){ continue; }
     auto* composite = dynamic_cast<CompositeDial*>(collection.getDialInterfaceList().at(0).getDialBaseRef());
+    if( not composite->getOutputs().empty() ){
+      LogThrowIf(collection.isCompositeNode() or not collection.getApplyToVariable().empty(),
+                 "Composite: outputs are only allowed on a top-level graph without applyToVariable");
+    }
     const int parSetIndex = collection.getSupervisedParameterSetIndex();
     const bool mirroredInputs = inheritedMirroring[iCollection]
                                 or collection.getConfig().fetchValue("useMirrorDial", false);
@@ -122,6 +126,9 @@ void DialManager::configureImpl(){
       parent->getNodes()[iNode].mirrorEdges = child.getEventInputMirrorEdges();
       inheritedMirroring.emplace_back(mirroredInputs);
     }
+    auto* parent = dynamic_cast<CompositeDial*>(_dialCollectionList_[iCollection]
+        .getDialInterfaceList().at(0).getDialBaseRef());
+    parent->prepareEventInputs(_dialCollectionList_);
   }
 }
 void DialManager::initializeImpl(){

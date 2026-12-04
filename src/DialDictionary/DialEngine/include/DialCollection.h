@@ -150,6 +150,7 @@ public:
   // response supervisor, dialBase (what actually calculates the weight) into
   // a single object and provide the methods to calculate the dial weight.
   std::vector<DialInterface> &getDialInterfaceList(){ return _dialInterfaceList_; }
+  const std::vector<DialInterface>& getDialInterfaceList() const{ return _dialInterfaceList_; }
 
   // The different sets of parameters to use for the interfaces.  There is a
   // single set of inputs for each DialBase in the collection, or a different

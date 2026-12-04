@@ -21,18 +21,23 @@ EventFormula::EventFormula(const DialBase* formula_, std::shared_ptr<const Defin
 void EventFormula::appendEventValues(std::vector<double>& values_, const Definition& definition_, const Event& event_,
                                      const DialInputBuffer::ParameterReference::MirrorEdges& mirrorEdges_){
   for( const auto& name : definition_.eventVariables ){
-    const auto& variables = event_.getVariables();
-    const auto index = variables.findVarIndex(name, false);
-    LogThrowIf(index < 0,
-               "EventFormula: missing eventVariable \"" << name << "\" on event " << event_);
-    double value = variables.getDouble(index);
-    if( not std::isnan(mirrorEdges_.minValue) ){
-      value = std::abs(std::fmod(value - mirrorEdges_.minValue, 2 * mirrorEdges_.range));
-      if( value > mirrorEdges_.range ){ value = 2 * mirrorEdges_.range - value; }
-      value += mirrorEdges_.minValue;
-    }
-    values_.emplace_back(value);
+    values_.push_back(readEventValue(name, event_, mirrorEdges_));
   }
+}
+
+double EventFormula::readEventValue(const std::string& name_, const Event& event_,
+                                   const DialInputBuffer::ParameterReference::MirrorEdges& mirrorEdges_){
+  const auto& variables = event_.getVariables();
+  const auto index = variables.findVarIndex(name_, false);
+  LogThrowIf(index < 0,
+             "EventFormula: missing eventVariable \"" << name_ << "\" on event " << event_);
+  double value = variables.getDouble(index);
+  if( not std::isnan(mirrorEdges_.minValue) ){
+    value = std::abs(std::fmod(value - mirrorEdges_.minValue, 2 * mirrorEdges_.range));
+    if( value > mirrorEdges_.range ){ value = 2 * mirrorEdges_.range - value; }
+    value += mirrorEdges_.minValue;
+  }
+  return value;
 }
 
 DialInputBuffer EventFormula::bindInputs(const Definition& definition_, const double* eventValues_,
