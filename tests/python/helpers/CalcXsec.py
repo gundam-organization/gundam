@@ -38,9 +38,12 @@ def run(command, label, error=None):
                                 env=environment, timeout=180)
     if error is None:
         if result.returncode:
-            raise AssertionError(f'{command} failed ({result.returncode}):\n{log.read_text()[-16000:]}')
-    elif result.returncode == 0 or error not in log.read_text():
-        raise AssertionError(f'Expected failure containing {error!r}:\n{log.read_text()[-8000:]}')
+            details = log.read_text(errors='replace')[-16000:]
+            raise AssertionError(f'{command} failed ({result.returncode}):\n{details}')
+    else:
+        details = log.read_text(errors='replace')
+        if result.returncode == 0 or error not in details:
+            raise AssertionError(f'Expected failure containing {error!r}:\n{details[-8000:]}')
     return log
 
 
