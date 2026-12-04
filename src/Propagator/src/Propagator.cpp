@@ -107,6 +107,15 @@ void Propagator::initializeImpl(){
   _sampleSet_.initialize();
   _dialManager_.setParametersManager(&_parManager_);
   _dialManager_.initialize();
+  _binningManager_ = {};
+  for( auto& sample : _sampleSet_.getSampleList() ){
+    sample.getHistogram().registerBinning(_binningManager_);
+  }
+  for( auto& collection : _dialManager_.getDialCollectionList() ){
+    collection.registerBinning(_binningManager_);
+  }
+  LogInfo << "Registered " << _binningManager_.size()
+          << " distinct binnings (including the empty binning if present)" << std::endl;
   _eventVariableResponseCache_.prepare(_sampleSet_, _dialManager_.getDialCollectionList());
 
   initializeThreads();
@@ -192,6 +201,9 @@ void Propagator::clearContent(){
   // Keep static dial definitions and reset only load-dependent state.
   _dialManager_.setParametersManager(&_parManager_);
   _dialManager_.clearEventByEventDials();
+  for( auto& collection : _dialManager_.getDialCollectionList() ){
+    if( collection.getBinningId() == invalidBinningId ){ collection.registerBinning(_binningManager_); }
+  }
   _eventVariableResponseCache_.prepare(_sampleSet_, _dialManager_.getDialCollectionList());
 
   // Reset event associations while preserving the configured weight cap.
