@@ -17,6 +17,14 @@
 
 
 
+namespace {
+  bool isVariableDial(const EventDialCache::CacheEntry& entry_, std::size_t dialIndex_){
+    if( entry_.variableResponses == nullptr ){ return false; }
+    const auto& indices = entry_.variableResponses->dialIndices;
+    return std::binary_search(indices.begin(), indices.end(), dialIndex_);
+  }
+}
+
 size_t EventDialCache::getCacheMemorySize() const{
   size_t bytes = _indexedCache_.capacity() * sizeof(IndexedCacheEntry)
       + _cache_.capacity() * sizeof(CacheEntry);
@@ -318,7 +326,7 @@ void EventDialCache::evalEventWeightGradient(EventDialCache::CacheEntry& entry_,
   std::vector<double> responseList(entry_.dialResponseCacheList.size(), 1.);
   std::vector<double> prefix(responseList.size() + 1, 1.);
   for( size_t iDial = 0; iDial < responseList.size(); ++iDial ){
-    responseList[iDial] = entry_.dialResponseCacheList[iDial].appliesToVariable ? 1.
+    responseList[iDial] = isVariableDial(entry_, iDial) ? 1.
         : entry_.dialResponseCacheList[iDial].getResponse();
     prefix[iDial + 1] = prefix[iDial] * responseList[iDial];
   }
@@ -344,7 +352,7 @@ void EventDialCache::evalEventWeightGradient(EventDialCache::CacheEntry& entry_,
     auto* dialInterface = dialResponseCache.dialInterface;
     if( dialInterface == nullptr or dialInterface->getInputBufferRef() == nullptr ){ continue; }
 
-    if( dialResponseCache.appliesToVariable ){ continue; }
+    if( isVariableDial(entry_, iDial) ){ continue; }
     const auto* inputBuffer = dialInterface->getInputBufferRef();
     const auto dialGradients = dialInterface->evalGradients();
     for( int iInput = 0 ; iInput < inputBuffer->getInputSize() ; iInput++ ){
@@ -387,7 +395,7 @@ void EventDialCache::evalEventWeightGradients(
       prefix.resize(count + 1);
       prefix[0] = 1.;
       for( std::size_t i = 0; i < count; ++i ){
-        responses[i] = entry.dialResponseCacheList[i].appliesToVariable ? 1.
+        responses[i] = isVariableDial(entry, i) ? 1.
             : entry.dialResponseCacheList[i].getResponse();
         prefix[i+1] = prefix[i] * responses[i];
       }
@@ -397,7 +405,7 @@ void EventDialCache::evalEventWeightGradients(
       for( std::size_t i = count; i-- > 0; ){
         const double factor = baseScale * prefix[i] * suffix;
         suffix *= responses[i];
-        if( entry.dialResponseCacheList[i].appliesToVariable ){ continue; }
+        if( isVariableDial(entry, i) ){ continue; }
         const auto* interface = entry.dialResponseCacheList[i].dialInterface;
         const auto* input = interface->getInputBufferRef();
         if( input == nullptr or factor == 0. ){ continue; }

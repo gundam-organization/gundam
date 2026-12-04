@@ -199,9 +199,9 @@ void LikelihoodInterface::validateWeightGradient(bool validateDials_) const {
                "Dynamic binning gradients require bin smoothing");
   }
   for( const auto& entry : _modelPropagator_.getEventDialCache().getCache() ){
-    if( entry.event != nullptr ){
+    if( entry.event != nullptr and entry.variableResponses != nullptr ){
       const auto& histogram = samples.at(entry.event->getIndices().sample).getHistogram();
-      for( const auto& target : entry.variableResponseCacheList ){
+      for( const auto& target : entry.variableResponses->targets ){
         const auto& name = entry.event->getVariables().getNameListPtr()->at(target.variableIndex);
         histogram.validateGradientVariable(name);
       }
@@ -346,10 +346,12 @@ void LikelihoodInterface::evalStatLikelihoodGradient(ParameterGradient& gradient
           observableScales[column] += scale * weight * binning.fractionGradients[row][column];
         }
       }
-      for( const auto& target : cacheEntry.variableResponseCacheList ){
-        for( size_t column = 0; column < observableScales.size(); ++column ){
-          if( binning.variableIndices[column] == target.variableIndex ){
-            cache.evalVariableResponseGradient(cacheEntry, target, gradient_, observableScales[column]);
+      if( cacheEntry.variableResponses != nullptr ){
+        for( const auto& target : cacheEntry.variableResponses->targets ){
+          for( size_t column = 0; column < observableScales.size(); ++column ){
+            if( binning.variableIndices[column] == target.variableIndex ){
+              cache.evalVariableResponseGradient(cacheEntry, target, gradient_, observableScales[column]);
+            }
           }
         }
       }
