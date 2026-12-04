@@ -301,6 +301,7 @@ PYBIND11_MODULE(GUNDAM, module) {
   pybind11::class_<DialInterface>(module, "DialInterface")
   .def("evalResponse", &DialInterface::evalResponse)
   .def("getSourceKnotPositions", &DialInterface::getSourceKnotPositions)
+  .def("getDialBinRef", &DialInterface::getDialBinRef, pybind11::return_value_policy::reference_internal)
   .def("getInputBuffer", &DialInterface::getInputBuffer, pybind11::return_value_policy::reference_internal)
   .def("getSummary", &DialInterface::getSummary, pybind11::arg("shallow") = true);
 
@@ -415,8 +416,7 @@ PYBIND11_MODULE(GUNDAM, module) {
   .def("getIndex", &Bin::getIndex)
   .def("getFormulaStr", &Bin::getFormulaStr)
   .def("getTreeFormulaStr", &Bin::getTreeFormulaStr)
-  .def("getEdgesList", pybind11::overload_cast<>(&Bin::getEdgesList),
-       pybind11::return_value_policy::reference_internal)
+  .def("getEdgesList", [](const Bin& bin_){ return bin_.getEdgesList(); })
   .def("buildVariableNameList", &Bin::buildVariableNameList)
   .def("getVolume", &Bin::getVolume)
   .def("isVariableSet", &Bin::isVariableSet)
@@ -442,9 +442,9 @@ PYBIND11_MODULE(GUNDAM, module) {
   pybind11::bind_vector<std::vector<Histogram::BinContent>>(module, "HistogramBinContentList");
 
   pybind11::class_<Histogram::BinContext>(module, "HistogramBinContext")
-  .def_property_readonly("bin", [](Histogram::BinContext& this_) -> Bin& { return this_.bin; },
+  .def_property_readonly("bin", &Histogram::BinContext::getBin,
                          pybind11::return_value_policy::reference_internal)
-  .def("getBin", [](Histogram::BinContext& this_) -> Bin& { return this_.bin; },
+  .def("getBin", &Histogram::BinContext::getBin,
        pybind11::return_value_policy::reference_internal)
   ;
 
@@ -452,6 +452,7 @@ PYBIND11_MODULE(GUNDAM, module) {
 
   pybind11::class_<Histogram>(module, "Histogram")
   .def("getNbBins", &Histogram::getNbBins)
+  .def("getBinningId", &Histogram::getBinningId)
   .def("isBinningResponseEnabled", &Histogram::isBinningResponseEnabled)
   .def("evaluateBinningResponse", &Histogram::evaluateBinningResponse)
   .def("evaluateEventBinningResponse", &Histogram::evaluateEventBinningResponse)

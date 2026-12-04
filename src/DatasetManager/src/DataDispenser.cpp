@@ -1026,9 +1026,11 @@ void DataDispenser::fetchRequestedLeaves(){
       if( not dialCollection->getDialLeafName().empty() ){
         GenericToolbox::addIfNotInVector(dialCollection->getDialLeafName(), indexRequests);
       }
-      for( auto& bin : dialCollection->getDialBinSet().getBinList() ) {
-        for( auto& edges : bin.getEdgesList() ){
-          GenericToolbox::addIfNotInVector(edges.varName, indexRequests);
+      if( not dialCollection->getDialInterfaceList().empty() ){
+        for( const auto& bin : dialCollection->getBinning() ){
+          for( const auto& edges : bin.getEdgesList() ){
+            GenericToolbox::addIfNotInVector(edges.varName, indexRequests);
+          }
         }
       }
       for( auto& leafName : dialCollection->getExtraLeafNames()) {
@@ -1053,7 +1055,7 @@ void DataDispenser::fetchRequestedLeaves(){
     std::vector<std::string> varForIndexingListBuffer{};
     for (const auto& sample : _cache_.propagatorPtr->getSampleSet().getSampleList()) {
       for (const auto& binContext : sample.getHistogram().getBinContextList()) {
-        for (const auto& edges : binContext.bin.getEdgesList()) {
+        for (const auto& edges : binContext.getBin().getEdgesList()) {
           GenericToolbox::addIfNotInVector(edges.varName, varForIndexingListBuffer);
           if( sample.isUseDynamicBinning() or sample.getHistogram().isBinningResponseEnabled() ){
             GenericToolbox::addIfNotInVector(edges.varName, _cache_.propagatorPtr->getSampleSet().getEventVariableNameList());
@@ -1214,15 +1216,6 @@ void DataDispenser::preAllocateMemory(){
   }
 
 
-  LogInfo << "Filling var index cache for bin edges..." << std::endl;
-  for( auto* samplePtr : _cache_.samplesToFillList ){
-    for( auto& binContext : samplePtr->getHistogram().getBinContextList() ){
-      for( auto& edges : binContext.bin.getEdgesList() ){
-        edges.varIndexCache = GenericToolbox::findElementIndex( edges.varName, _cache_.varsRequestedForIndexing );
-      }
-    }
-  }
-
   size_t nTotalSlots{0};
   for( auto& dialCollection : _cache_.dialCollectionsRefList ){
     LogScopeIndent;
@@ -1236,14 +1229,6 @@ void DataDispenser::preAllocateMemory(){
           + _cache_.totalNbEvents
       );
       nTotalSlots += _cache_.totalNbEvents;
-    }
-    else {
-      // Filling var indexes for faster eval with PhysicsEvent:
-      for( auto& bin : dialCollection->getDialBinSet().getBinList() ){
-        for( auto& edges : bin.getEdgesList() ){
-          edges.varIndexCache = GenericToolbox::findElementIndex( edges.varName, _cache_.varsRequestedForIndexing );
-        }
-      }
     }
   }
 
@@ -1265,18 +1250,33 @@ void DataDispenser::readAndFill(){
   }
 
   LogInfo << "Loading and indexing..." << std::endl;
+  const auto& manager = _cache_.propagatorPtr->getBinningManager();
+  std::vector<Binning> binnings(manager.size());
+  auto bind = [&](BinningId id_){
+    auto& bins = binnings.at(id_);
+    if( bins.empty() ){
+      bins = bindBinningVariables(manager.getBinning(id_), _cache_.varsRequestedForIndexing);
+    }
+  };
+  for( const auto* sample : _cache_.samplesToFillList ){ bind(sample->getHistogram().getBinningId()); }
+  for( auto* dial : _cache_.dialCollectionsRefList ){
+    if( not dial->getDialInterfaceList().empty() ){ bind(dial->getBinningId()); }
+  }
+  const auto nonEmpty = std::count_if(binnings.begin(), binnings.end(),
+                                      [](const auto& binning_){ return not binning_.empty(); });
+  LogInfo << "Loading with " << nonEmpty << " distinct non-empty binnings" << std::endl;
   if(not _owner_->isDevSingleThreadEventLoaderAndIndexer() and getNbParallelCpu() > 1 ){
     threadSharedDataList.resize(getNbParallelCpu() );
     ROOT::EnableThreadSafety(); // EXTREMELY IMPORTANT
     GenericToolbox::ParallelWorker threadPool;
     threadPool.setNThreads( getNbParallelCpu() );
-    threadPool.addJob(__METHOD_NAME__, [&](int iThread_){ this->runEventFillThreads(iThread_); });
+    threadPool.addJob(__METHOD_NAME__, [&](int iThread_){ this->runEventFillThreads(iThread_, binnings); });
     threadPool.runJob(__METHOD_NAME__);
     threadPool.removeJob(__METHOD_NAME__);
   }
   else{
     threadSharedDataList.resize(1);
-    this->runEventFillThreads(-1); // for better debug breakdown
+    this->runEventFillThreads(-1, binnings); // for better debug breakdown
   }
 
   // All reader and event-filler threads have joined. The events and dials now
@@ -1319,7 +1319,7 @@ void DataDispenser::loadFromHistContent(){
 
     std::vector<std::string> varNameList;
     for( auto& binContext : _cache_.samplesToFillList[iSample]->getHistogram().getBinContextList() ){
-      GenericToolbox::mergeInVector(varNameList, binContext.bin.buildVariableNameList(), false);
+      GenericToolbox::mergeInVector(varNameList, binContext.getBin().buildVariableNameList(), false);
     }
     _cache_.propagatorPtr->getSampleSet().getEventVariableNameList() = varNameList;
 
@@ -1382,7 +1382,7 @@ void DataDispenser::loadFromHistContent(){
           << GET_VAR_NAME_VALUE(sample->getHistogram().getNbBins()) << std::endl;
 
       for( int iBin = 0 ; iBin < sample->getHistogram().getNbBins() ; iBin++ ){
-        auto target = sample->getHistogram().getBinContextList()[iBin].bin.generateBinTarget( sampleHistDef->axisList );
+        auto target = sample->getHistogram().getBinContextList()[iBin].getBin().generateBinTarget( sampleHistDef->axisList );
         auto histBinIndex = hist->GetBin( target.data() ); // bad fetch..?
 
         sample->getEventList()[iBin].getIndices().sample = sample->getIndex();
@@ -1739,7 +1739,7 @@ void DataDispenser::eventSelectionFunction(int iThread_){
 
 }
 
-void DataDispenser::runEventFillThreads(int iThread_){
+void DataDispenser::runEventFillThreads(int iThread_, const std::vector<Binning>& binnings_){
 
   int nThreads = getNbParallelCpu();
   if( iThread_ == -1 ){ iThread_ = 0; nThreads = 1; } // special mode
@@ -1876,7 +1876,7 @@ void DataDispenser::runEventFillThreads(int iThread_){
   // create thread
   std::shared_ptr<std::future<void>> eventFillerThread{nullptr};
   eventFillerThread = std::make_shared<std::future<void>>(
-      std::async( std::launch::async, [this, iThread_]{ this->loadEvent( iThread_ ); } )
+      std::async( std::launch::async, [this, iThread_, &binnings_]{ this->loadEvent(iThread_, binnings_); } )
   );
 
 
@@ -1959,7 +1959,7 @@ void DataDispenser::runEventFillThreads(int iThread_){
   }
 
 }
-void DataDispenser::loadEvent(int iThread_){
+void DataDispenser::loadEvent(int iThread_, const std::vector<Binning>& binnings_){
 
   // shared
   auto& threadSharedData = threadSharedDataList[iThread_];
@@ -1971,6 +1971,17 @@ void DataDispenser::loadEvent(int iThread_){
   eventIndexingBuffer.getIndices().dataset = _owner_->getDataSetIndex();
 
   eventIndexingBuffer.getVariables().setVarNameList(_cache_.varsRequestedForIndexing);
+
+  constexpr int binNotSearched{-2};
+  // Cache positions in the full pavings, including bins with no active dial.
+  std::vector<int> binPositions(binnings_.size(), binNotSearched);
+  auto findBinPosition = [&](BinningId id_){
+    auto& position = binPositions[id_];
+    if( position == binNotSearched ){
+      position = eventIndexingBuffer.getVariables().findBinIndex(binnings_[id_]);
+    }
+    return position;
+  };
 
   std::unordered_map<int, size_t> eventByEventDialBuffer{};
   eventByEventDialBuffer.reserve(_cache_.dialCollectionsRefList.size());
@@ -2261,6 +2272,7 @@ void DataDispenser::loadEvent(int iThread_){
 
       // get sample index / all -1 samples have been ruled out by the chain reader
       const auto& sampleIdxList = _cache_.entrySampleIndexList[eventIndexingBuffer.getIndices().entry];
+      std::fill(binPositions.begin(), binPositions.end(), binNotSearched);
       sampleBinIdxList.clear(); sampleBinIdxList.reserve(sampleIdxList.size());
       sampleWeightList.clear(); sampleWeightList.reserve(sampleIdxList.size());
 
@@ -2269,7 +2281,9 @@ void DataDispenser::loadEvent(int iThread_){
       for( auto& sampleIdx : sampleIdxList ) {
         Sample& eventSample{*_cache_.samplesToFillList[sampleIdx]};
         // look for the bin index
-        eventIndexingBuffer.getIndices().bin = eventSample.getHistogram().findBinIndex(eventIndexingBuffer);
+        const int position = findBinPosition(eventSample.getHistogram().getBinningId());
+        eventIndexingBuffer.getIndices().bin = position == -1 ? -1
+            : eventSample.getHistogram().getBinContextList()[position].getBin().getIndex();
         sampleBinIdxList.emplace_back(eventIndexingBuffer.getIndices().bin);
 
         // No bin found -> warning
@@ -2447,8 +2461,10 @@ void DataDispenser::loadEvent(int iThread_){
         }
         else{
 
+          if( dialCollectionRef->getDialInterfaceList().empty() ){ continue; }
+
           if( dialCollectionRef->getDialInterfaceList().size() == 1
-              and dialCollectionRef->getDialBinSet().getBinList().empty()){
+              and dialCollectionRef->getBinning().empty()){
             // There isn't any binning, and there is only one dial.
             // In this case we don't need to check if the dial is in
             // a bin.
@@ -2459,8 +2475,8 @@ void DataDispenser::loadEvent(int iThread_){
             // to apply the dial to.  Check if the event falls into
             // a bin, and apply the correct binning.  Some events
             // may not be in any bin.
-            auto dialBinIdx = eventIndexingBuffer.getVariables().findBinIndex(
-                dialCollectionRef->getDialBinSet().getBinList());
+            const int position = findBinPosition(dialCollectionRef->getBinningId());
+            const int dialBinIdx = dialCollectionRef->getDialIndexForBin(position);
             if( dialBinIdx != -1 ){
               selectedDialIndices.push_back({std::size_t(iCollection), std::size_t(dialBinIdx)});
             }
