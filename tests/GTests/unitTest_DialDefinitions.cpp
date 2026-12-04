@@ -437,8 +437,10 @@ TEST_F(DialLoading, SharesBinnedCurvesWithIndependentInputs){
   auto& interfaces = collection.getDialInterfaceList();
   interfaces.clear();
   interfaces.resize(3);
-  auto& bins = collection.getDialBinSet().getBinList();
-  bins.resize(3);
+  BinSet binSet;
+  binSet.getBinList().resize(3);
+  collection.setDialBinSet(std::move(binSet));
+  const auto& bins = collection.getBinning();
   std::vector<DialInputBuffer> inputs(3);
   std::vector<DialResponseSupervisor> supervisors(3);
   for( size_t i = 0; i < interfaces.size(); ++i ){
@@ -477,7 +479,9 @@ TEST_F(DialLoading, SharesBinnedCurvesWithIndependentInputs){
 
 TEST_F(DialLoading, LeavesBinnedRootSplinesUnique){
   auto collection = makeCollection({{"dialType", "Norm"}});
-  collection.getDialBinSet().getBinList().resize(2);
+  BinSet binSet;
+  binSet.getBinList().resize(2);
+  collection.setDialBinSet(std::move(binSet));
   auto& interfaces = collection.getDialInterfaceList();
   interfaces.resize(2);
   for( auto& interface : interfaces ){
