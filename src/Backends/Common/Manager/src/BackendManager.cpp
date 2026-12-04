@@ -205,8 +205,8 @@ void Backends::BackendManager::materialize(OutputRequest outputRequest_) {
         }
 
         for( auto& binContext : binContextList ){
-          int globalBin = sample.binOffset + binContext.bin.getIndex();
-          auto& binContent = binContentList[binContext.bin.getIndex()];
+          int globalBin = sample.binOffset + binContext.getBin().getIndex();
+          auto& binContent = binContentList[binContext.getBin().getIndex()];
           binContent.sumWeights = histSums.at(globalBin);
           binContent.sqrtSumSqWeights = std::sqrt(histSumSquares.at(globalBin));
         }

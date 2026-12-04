@@ -51,12 +51,12 @@ BinningGeometry buildBinningGeometry(const Histogram& histogram_){
   const auto& binContextList = histogram_.getBinContextList();
   BinningGeometry layout;
   if( binContextList.empty() ){ return layout; }
-  layout.variableNames = binContextList.front().bin.buildVariableNameList();
+  layout.variableNames = binContextList.front().getBin().buildVariableNameList();
   for( const auto& context : binContextList ){
     BinningBin bin;
-    bin.binIndex = context.bin.getIndex();
+    bin.binIndex = context.getBin().getIndex();
     bin.firstInterval = layout.intervals.size();
-    for( const auto& edge : context.bin.getEdgesList() ){
+    for( const auto& edge : context.getBin().getEdgesList() ){
       auto position = std::find(layout.variableNames.begin(), layout.variableNames.end(), edge.varName);
       layout.intervals.push_back({std::size_t(position - layout.variableNames.begin()), edge.min, edge.max, 0, 0});
     }
