@@ -226,3 +226,53 @@ TEST(CompositeGradient, CopiesShareDefinitionAndKeepEventBindingsIndependent) {
   EXPECT_EQ(static_cast<const CompositeDial&>(first).getNodes()[0].collectionIndex, 0);
   EXPECT_EQ(static_cast<const CompositeDial&>(second).getNodes()[0].collectionIndex, 7);
 }
+
+TEST(CompositeGradient, MultipleOutputsSelectTheirOwnAdjoint) {
+#ifndef GUNDAM_TEST_HAS_CLAD
+  GTEST_SKIP() << "ROOT was built without Clad";
+#endif
+  const auto config = JsonType::parse(R"({
+    "nodes": [
+      {"name":"momentum", "dialType":"Norm", "dialInputList":[{"parameterName":"p"}]},
+      {"name":"energy", "dialType":"Formula", "dialInputList":[{"name":"p", "dialResponse":"momentum"}]},
+      {"name":"weight", "dialType":"Formula", "dialInputList":[{"name":"e", "dialResponse":"energy"}]}
+    ],
+    "outputs": [
+      {"node":"momentum", "applyToVariable":"p_reco"},
+      {"node":"energy", "applyToVariable":"Erec_GeV"},
+      {"node":"weight"}
+    ]
+  })");
+  CompositeDial graph(ConfigReader(config), {"p"});
+  RootFormula energy, weight;
+  energy.setFormulaStr("[p]*[p]");
+  energy.setInputNames({"p"});
+  weight.setFormulaStr("1.+2.*[e]");
+  weight.setInputNames({"e"});
+  DialInputBuffer buffer;
+  buffer.setInputValues({0.7});
+  DialResponseSupervisor supervisor;
+  std::array<DialInterface, 3> interfaces;
+  interfaces[0].setDial(DialBaseObject(Norm{}));
+  interfaces[1].setDial(DialBaseObject(energy));
+  interfaces[2].setDial(DialBaseObject(weight));
+  for( std::size_t i = 0; i < interfaces.size(); ++i ){
+    interfaces[i].setInputBufferRef(&buffer);
+    interfaces[i].setResponseSupervisorRef(&supervisor);
+    graph.getNodes()[i].collectionIndex = int(i);
+    graph.getNodes()[i].mirrorEdges = DialInputBuffer::ParameterReference::MirrorEdges{};
+  }
+  graph.bind([&](int index_){ return &interfaces.at(index_); });
+  ASSERT_TRUE(graph.hasAnalyticGradient());
+
+  DialInputBuffer upper, lower;
+  upper.setInputValues({0.70001});
+  lower.setInputValues({0.69999});
+  const auto up = graph.evalOutputs(upper);
+  const auto down = graph.evalOutputs(lower);
+  for( std::size_t i = 0; i < graph.getOutputs().size(); ++i ){
+    const auto gradient = graph.evalOutputGradients(buffer, graph.getOutputs()[i].nodeIndex);
+    ASSERT_EQ(gradient.size(), 1u);
+    EXPECT_NEAR(gradient.front(), (up[i] - down[i]) / 2e-5, 1e-8);
+  }
+}

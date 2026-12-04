@@ -16,25 +16,36 @@ EventFormula::EventFormula(const DialBase* formula_, std::shared_ptr<const Defin
   LogThrowIf(formula->getInputCount() != _definition_->inputs.size(),
              "EventFormula: named input count mismatch");
   _eventValues_.reserve(_definition_->eventVariables.size());
-  for( const auto& name : _definition_->eventVariables ){
-    const auto& variables = event_.getVariables();
-    LogThrowIf(variables.findVarIndex(name, false) < 0,
-               "EventFormula: missing eventVariable \"" << name << "\" on event " << event_);
-    double value = variables.fetchVariable(name).getVarAsDouble();
-    if( not std::isnan(mirrorEdges_.minValue) ){
-      value = std::abs(std::fmod(value - mirrorEdges_.minValue, 2 * mirrorEdges_.range));
-      if( value > mirrorEdges_.range ){ value = 2 * mirrorEdges_.range - value; }
-      value += mirrorEdges_.minValue;
-    }
-    _eventValues_.emplace_back(value);
+  appendEventValues(_eventValues_, *_definition_, event_, mirrorEdges_);
+}
+void EventFormula::appendEventValues(std::vector<double>& values_, const Definition& definition_, const Event& event_,
+                                     const DialInputBuffer::ParameterReference::MirrorEdges& mirrorEdges_){
+  for( const auto& name : definition_.eventVariables ){
+    values_.push_back(readEventValue(name, event_, mirrorEdges_));
   }
 }
 
-DialInputBuffer EventFormula::bindInputs(const DialInputBuffer& input_) const {
+double EventFormula::readEventValue(const std::string& name_, const Event& event_,
+                                   const DialInputBuffer::ParameterReference::MirrorEdges& mirrorEdges_){
+  const auto& variables = event_.getVariables();
+  const auto index = variables.findVarIndex(name_, false);
+  LogThrowIf(index < 0,
+             "EventFormula: missing eventVariable \"" << name_ << "\" on event " << event_);
+  double value = variables.getVarList().at(index).getVarAsDouble();
+  if( not std::isnan(mirrorEdges_.minValue) ){
+    value = std::abs(std::fmod(value - mirrorEdges_.minValue, 2 * mirrorEdges_.range));
+    if( value > mirrorEdges_.range ){ value = 2 * mirrorEdges_.range - value; }
+    value += mirrorEdges_.minValue;
+  }
+  return value;
+}
+
+DialInputBuffer EventFormula::bindInputs(const Definition& definition_, const double* eventValues_,
+                                        const DialInputBuffer& input_){
   std::vector<double> values;
-  values.reserve(_definition_->inputs.size());
-  for( const auto& source : _definition_->inputs ){
-    values.emplace_back(source.eventIndex >= 0 ? _eventValues_[source.eventIndex]
+  values.reserve(definition_.inputs.size());
+  for( const auto& source : definition_.inputs ){
+    values.emplace_back(source.eventIndex >= 0 ? eventValues_[source.eventIndex]
                                              : input_.getInputBuffer().at(source.parameterIndex));
   }
   DialInputBuffer buffer;
@@ -43,7 +54,7 @@ DialInputBuffer EventFormula::bindInputs(const DialInputBuffer& input_) const {
 }
 
 double EventFormula::evalResponse(const DialInputBuffer& input_) const {
-  return _formula_->evalResponse(bindInputs(input_));
+  return _formula_->evalResponse(bindInputs(*_definition_, _eventValues_.data(), input_));
 }
 
 bool EventFormula::hasAnalyticGradient() const {
@@ -52,14 +63,17 @@ bool EventFormula::hasAnalyticGradient() const {
 
 double EventFormula::evalGradient(const DialInputBuffer& input_, int iInput_) const {
   if( iInput_ < 0 or size_t(iInput_) >= input_.getInputBuffer().size() ){ return 0.; }
-  const auto buffer = bindInputs(input_);
+  return evalParameterGradient(*_formula_, *_definition_, bindInputs(*_definition_, _eventValues_.data(), input_), iInput_);
+}
+double EventFormula::evalParameterGradient(const DialBase& formula_, const Definition& definition_,
+                                           const DialInputBuffer& boundInput_, int parameterIndex_){
   double gradient{0.};
   // The caller indexes the collection's parameter-only input buffer. Map it
   // into the formula's mixed layout and keep loaded event values constant.
-  for( size_t i = 0; i < _definition_->inputs.size(); ++i ){
-    const auto& source = _definition_->inputs[i];
-    if( source.eventIndex < 0 and source.parameterIndex == iInput_ ){
-      gradient += _formula_->evalGradient(buffer, int(i));
+  for( size_t i = 0; i < definition_.inputs.size(); ++i ){
+    const auto& source = definition_.inputs[i];
+    if( source.eventIndex < 0 and source.parameterIndex == parameterIndex_ ){
+      gradient += formula_.evalGradient(boundInput_, int(i));
     }
   }
   return gradient;
