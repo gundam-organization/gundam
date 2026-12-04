@@ -213,9 +213,9 @@ int main(int argc, char** argv){
                                                       }
                           ));
 
-    LogThrowIf(foundDialCollection->getDialBinSet().getBinList().empty(), "Could not find binning");
+    LogThrowIf(foundDialCollection->getBinning().empty(), "Could not find binning");
     auto sampleConfig = sample.getConfig().getConfig();
-    sampleConfig["binning"] = foundDialCollection->getDialBinSet().getConfig().getConfig();
+    sampleConfig["binning"] = foundDialCollection->getDialBinningConfig().getConfig();
     auto sampleName = sample.getName();
     sample.configure(ConfigReader(sampleConfig));
     sample.setName(sampleName);
@@ -452,8 +452,10 @@ int main(int argc, char** argv){
 
         // do we skip this bin? if not, apply coefficient
         bool skipBin{true};
-        for( size_t iParBin = 0 ; iParBin < dialCollectionPtr->getDialBinSet().getBinList().size() ; iParBin++ ){
-          const Bin& parBin = dialCollectionPtr->getDialBinSet().getBinList()[iParBin];
+        for( size_t iParBin = 0 ; iParBin < dialCollectionPtr->getBinning().size() ; iParBin++ ){
+          const int dialIndex = dialCollectionPtr->getDialIndexForBin(iParBin);
+          if( dialIndex < 0 ){ continue; }
+          const Bin& parBin = dialCollectionPtr->getBinning()[iParBin];
 
           bool isParBinValid{true};
 
@@ -472,7 +474,7 @@ int main(int argc, char** argv){
 
           if( isParBinValid ){
             // ok, then apply the weight
-            binValue *= dialCollectionPtr->getSupervisedParameterSet()->getParameterList()[iParBin].getParameterValue();
+            binValue *= dialCollectionPtr->getSupervisedParameterSet()->getParameterList()[dialIndex].getParameterValue();
 
             skipBin = false;
             break;
@@ -690,7 +692,7 @@ int main(int argc, char** argv){
 
   auto getBinVolume = [](const CrossSectionData& xsec_, int iBin_){
     double volume{1};
-    const auto& bin = xsec_.samplePtr->getHistogram().getBinContextList()[iBin_].bin;
+    const auto& bin = xsec_.samplePtr->getHistogram().getBinContextList()[iBin_].getBin();
     for( const auto& edges : bin.getEdgesList() ){
       if( edges.isConditionVar ){ continue; }
       if( GenericToolbox::doesElementIsInVector(edges.varName, xsec_.normList,
@@ -871,8 +873,8 @@ int main(int argc, char** argv){
     for( int iBin = 0 ; iBin < xsec.samplePtr->getHistogram().getNbBins() ; iBin++ ){
       iBinSampleGlobal++;
 
-      std::string binTitle = xsec.samplePtr->getHistogram().getBinContextList()[iBin].bin.getSummary();
-      double binVolume = xsec.samplePtr->getHistogram().getBinContextList()[iBin].bin.getVolume();
+      std::string binTitle = xsec.samplePtr->getHistogram().getBinContextList()[iBin].getBin().getSummary();
+      double binVolume = xsec.samplePtr->getHistogram().getBinContextList()[iBin].getBin().getVolume();
 
       xsec.histogram.SetBinContent( 1+iBin, (*meanValuesVector)[iBinSampleGlobal] );
       xsec.histogram.SetBinError( 1+iBin, std::sqrt( (*globalCovMatrix)[iBinSampleGlobal][iBinSampleGlobal] ) );

@@ -202,20 +202,12 @@ void Sample::updateEventBinning(GenericToolbox::ParallelWorker& threadPool_){
     return;
   }
 
-  // Loading uses a temporary indexing buffer. Rebind its cached indices to
-  // the stored variables, whose layout is shared by every event in the sample.
-  const auto& variables = _eventList_.front().getVariables();
-  for( auto& binContext : _histogram_.getBinContextList() ){
-    for( auto& edges : binContext.bin.getEdgesList() ){
-      edges.varIndexCache = variables.findVarIndex(edges.varName);
-    }
-  }
-
   if( _histogram_.isBinningResponseEnabled() ){
     _histogram_.updateBinEventLists(_eventList_, threadPool_, true);
     return;
   }
 
+  _histogram_.bindBinning(*_eventList_.front().getVariables().getNameListPtr());
   threadPool_.runJob([&](int iThread_){
     auto bounds = GenericToolbox::ParallelWorker::getThreadBoundIndices(
         iThread_, threadPool_.getNbThreads(), _eventList_.size()

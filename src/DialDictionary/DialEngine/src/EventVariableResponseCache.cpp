@@ -22,7 +22,7 @@ void EventVariableResponseCache::prepare(SampleSet& sampleSet_, const std::vecto
     for( size_t iSample = 0 ; iSample < samples.size() ; ++iSample ){
       auto& sample = samples[iSample];
       for( const auto& context : sample.getHistogram().getBinContextList() ){
-        for( const auto& edges : context.bin.getEdgesList() ){
+        for( const auto& edges : context.getBin().getEdgesList() ){
           if( edges.varName == collection.getApplyToVariable() and not sample.isUseDynamicBinning() ){
             LogInfo << "Enabling dynamic binning for sample \"" << sample.getName()
                     << "\": dial targets variable \"" << edges.varName << "\"." << std::endl;

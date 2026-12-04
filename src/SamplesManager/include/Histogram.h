@@ -7,7 +7,7 @@
 
 #include "BinningResponse.h"
 #include "Event.h"
-#include "Bin.h"
+#include "BinningManager.h"
 #include "ConfigUtils.h"
 
 #include "GenericToolbox.Loops.h"
@@ -29,7 +29,11 @@ public:
     double fraction{0};
   };
   struct BinContext{
-    Bin bin{};
+    [[nodiscard]] const Bin& getBin() const{ return *_bin_; }
+  private:
+    friend class Histogram;
+    std::shared_ptr<const Bin> _bin_;
+  public:
     std::vector<Event*> eventPtrList{};
     std::vector<EventContribution> eventContributionList{};
   };
@@ -42,6 +46,9 @@ public:
   [[nodiscard]] auto& getBinContentList() const { return binContentList; }
   [[nodiscard]] auto& getBinContextList() const { return binContextList; }
 
+  [[nodiscard]] const Binning& getBinning() const{ return *_binning_.bins; }
+  [[nodiscard]] BinningId getBinningId() const{ return _binning_.id; }
+
   // mutable getters
   auto& getBinContentList(){ return binContentList; }
   auto& getBinContextList(){ return binContextList; }
@@ -49,11 +56,12 @@ public:
   // core
   void configureBinningResponse(const ConfigReader& config_);
   void build(const ConfigReader& binningConfig_);
+  void registerBinning(BinningManager& manager_);
+  void bindBinning(const std::vector<std::string>& variableNames_);
   void copySnapshotFrom(const Histogram& source_);
   void clearSnapshot(){ _isSnapshot_ = false; }
   auto& getOutsideBinContent(){ return _outsideBinContent_; }
   auto& getOutsideContributionList(){ return _outsideContributionList_; }
-  // Bin edge variable-index caches must match the event's variable layout.
   // Rebinning can reuse the previous bin when it still contains the event.
   [[nodiscard]] int findBinIndex(const Event& event_, int previousBinIndex_ = -1) const;
   [[nodiscard]] BinningResponse::EventResponse evaluateEventBinningResponse(const Event& event_) const;
@@ -99,6 +107,9 @@ private:
   BinningResponse _binningResponse_;
   int nBins{0};
   std::vector<BinContent> binContentList{};
+  BinningReference _binning_{invalidBinningId, std::make_shared<const Binning>()};
+  Binning _boundBinning_;
+  std::vector<std::string> _boundVariableNames_;
   std::vector<BinContext> binContextList{};
 
 };
