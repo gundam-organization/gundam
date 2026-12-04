@@ -12,6 +12,8 @@
 #include "DialInputBuffer.h"
 #include "DialResponseSupervisor.h"
 #include "SampleSet.h"
+#include "BinSet.h"
+#include "BinningManager.h"
 
 #include "GenericToolbox.Wrappers.h"
 
@@ -71,9 +73,9 @@ public:
   void setIndex(int index){ _index_ = index; }
   void setSupervisedParameterIndex(int supervisedParameterIndex){ _supervisedParameterIndex_ = supervisedParameterIndex; }
   void setSupervisedParameterSetIndex(int supervisedParameterSetIndex){ _supervisedParameterSetIndex_ = supervisedParameterSetIndex; }
+  void setParameterSetList(std::vector<ParameterSet>* parameterSetList_){ _parameterSetListPtr_ = parameterSetList_; }
   void setIsCompositeNode(bool isCompositeNode_){ _isCompositeNode_ = isCompositeNode_; }
   void setCompositeParentIndex(int index_){ _compositeParentIndex_ = index_; }
-  void setParameterSetList(std::vector<ParameterSet>* parameterSetList_){ _parameterSetListPtr_ = parameterSetList_; }
 
   // const getters
   auto getSupervisedParameterSetIndex() const{ return _supervisedParameterSetIndex_; }
@@ -118,7 +120,17 @@ public:
   [[nodiscard]] const std::string& getDialParameterValuesBranch() const{ return _dialParameterValuesBranch_; }
   [[nodiscard]] const std::string& getDialResponsesBranch() const{ return _dialResponsesBranch_; }
 
-  [[nodiscard]] const BinSet &getDialBinSet() const{ return _dialBinSet_; }
+  [[nodiscard]] const ConfigReader& getDialBinningConfig() const{ return _dialBinSet_.getConfig(); }
+  [[nodiscard]] const Binning& getBinning() const{
+    return _binning_.bins ? *_binning_.bins : _dialBinSet_.getBinList();
+  }
+  [[nodiscard]] BinningId getBinningId() const{ return _binning_.id; }
+  [[nodiscard]] int getDialIndexForBin(int binPosition_) const{
+    if( binPosition_ < 0 ){ return -1; }
+    return _dialIndicesByBin_.empty() ? binPosition_ : _dialIndicesByBin_[binPosition_];
+  }
+  void registerBinning(BinningManager& manager_);
+  void setDialBinSet(BinSet binSet_){ _dialBinSet_ = std::move(binSet_); }
   [[nodiscard]] const std::vector<std::string> &getDataSetNameList() const{ return _dataSetNameList_; }
 
   // A formula string to decide if the dial should be applied to an event.
@@ -132,12 +144,12 @@ public:
   [[nodiscard]] VariableResponseMode getVariableResponseMode() const{ return _variableResponseMode_; }
 
   // mutable getters
-  BinSet &getDialBinSet(){ return _dialBinSet_; }
 
   // One interface per DialBase.  The interface groups the input buffer,
   // response supervisor, dialBase (what actually calculates the weight) into
   // a single object and provide the methods to calculate the dial weight.
   std::vector<DialInterface> &getDialInterfaceList(){ return _dialInterfaceList_; }
+  const std::vector<DialInterface>& getDialInterfaceList() const{ return _dialInterfaceList_; }
 
   // The different sets of parameters to use for the interfaces.  There is a
   // single set of inputs for each DialBase in the collection, or a different
@@ -165,6 +177,7 @@ public:
   // in the DialInterface objects.  This is used after the size of the
   // DialCollection has changed to fix any pointer issues.
   void setupDialInterfaceReferences();
+  void setupDialBinReferences();
 
   // Keep one interface per bin while sharing identical immutable curves.
   void deduplicateBinnedDials();
@@ -282,6 +295,8 @@ private:
   int _supervisedParameterIndex_{-1};
   int _supervisedParameterSetIndex_{-1};
   BinSet _dialBinSet_{};
+  BinningReference _binning_;
+  std::vector<int> _dialIndicesByBin_;
 
   // One interface per DialBase.  The interface groups the input buffer,
   // response supervisor, dialBase (what actually calculates the weight) into
