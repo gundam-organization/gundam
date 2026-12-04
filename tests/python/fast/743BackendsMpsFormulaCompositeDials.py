@@ -41,6 +41,7 @@ def main(full=False):
             dial = composite.helpers.composite([leaf], 'shift', applyToVariable='X',
                                                 variableResponseMode='Override')
             originalComposite(path, dial, exact=False, **options)
+            composite.compare_multiple_outputs(path, **options)
     print('SUCCESS: MPS formulas and composites match ROOT in both execution modes.')
 
 

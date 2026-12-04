@@ -94,7 +94,7 @@ namespace Backends {
     std::string _activeBackendName_{};
     void evalStatLikelihoodGradient(ParameterGradient& gradient_);
     void activateImpl(const std::string& name_, const ConfigReader* config_, bool prepareGradient_ = false);
-    void buildEngineLayout(NativeDialProgramModel* nativePrograms_, bool allowCompositeOutputs_);
+    void buildEngineLayout(NativeDialProgramModel* nativePrograms_);
     void prepareBackendGradient();
 
     [[nodiscard]] bool shouldMaterialize(OutputRequest outputRequest_) const;

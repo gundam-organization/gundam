@@ -225,6 +225,9 @@ Backends::CudaWeightModel Backends::makeCudaWeightModel(const EngineView& view_,
     for( auto& slot : dialSlots ){ slot = destinations[slot]; }
     out.dials = std::move(sorted);
   }
+  auto outputs = packCompositeOutputs(model, dialSlots);
+  out.compositeOutputRanges = std::move(outputs.ranges);
+  out.compositeOutputs = std::move(outputs.outputs);
   auto groups = buildDialDependencyGroups(model, out.dials);
   out.parameterDialOffsets = std::move(groups.parameterOffsets);
   out.parameterDialIndices = std::move(groups.parameterDialIndices);
@@ -435,10 +438,12 @@ Backends::CudaWeightModel Backends::makeCudaWeightModel(const EngineView& view_,
   for( std::size_t i = 0; i < out.dials.size(); ++i ){
     const auto& dial = out.dials[i];
     if( dial.type != BackendDialType::Composite and dial.type != BackendDialType::Formula ){ continue; }
+    const auto range = out.compositeOutputRanges.empty() ? DeviceCompositeOutputRange{} : out.compositeOutputRanges[i];
+    if( range.first != DeviceIndex(-1) and range.count == 0 ){ continue; }
     const bool fast = dial.type == BackendDialType::Formula
         ? out.formulaPrograms[dial.formulaProgramIndex].nativePlan.kernel != NativeFormulaKernel::Interpreter
         : out.compositePrograms[out.compositeInstances[dial.compositeProgram].programIndex].isChain;
-    if( fast ){ continue; }
+    if( fast and range.count == 0 ){ continue; }
     if( out.programScratchOffsets.empty() ){ out.programScratchOffsets.resize(out.dials.size()); }
     out.programScratchOffsets[i] = out.programScratchSize;
     std::size_t slots = dial.inputCount, stack = 0;
@@ -460,7 +465,8 @@ Backends::CudaWeightModel Backends::makeCudaWeightModel(const EngineView& view_,
             "program scratch allocation overflow.");
     out.programScratchSize += slots;
   }
-  out.onlyFastPrograms = (not out.formulaPrograms.empty() or not out.compositePrograms.empty())
+  out.onlyFastPrograms = out.compositeOutputs.empty()
+      and (not out.formulaPrograms.empty() or not out.compositePrograms.empty())
       and std::all_of(out.dials.begin(), out.dials.end(), [&](const auto& dial_){
         if( dial_.type == BackendDialType::Formula ){
           return out.formulaPrograms[dial_.formulaProgramIndex].nativePlan.kernel != NativeFormulaKernel::Interpreter;

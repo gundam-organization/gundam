@@ -784,7 +784,7 @@ void Backends::CpuBackend::updateCachedDialResponsesThread(int iThread_) {
           if( not changed ){ continue; }
           if( outputs != nullptr ){
             auto* scratch = _compositeScratch_[iThread_].data();
-            evaluatePackedComposite<false>(_nativePrograms_, dial, parameterValues, scratch, _formulaScratch_[iThread_].data());
+            evaluatePackedCompositeNodes(_nativePrograms_, dial, parameterValues, scratch, _formulaScratch_[iThread_].data());
             for( std::size_t i = 0; i < outputs->outputCount; ++i ){
               const auto outputDial = outputs->firstDial + i;
               const auto slot = propagation.compositeOutputSlots[outputs->firstSlot + i];

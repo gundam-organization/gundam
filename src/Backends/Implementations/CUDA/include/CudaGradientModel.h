@@ -1,6 +1,7 @@
 #ifndef GUNDAM_CUDA_GRADIENT_MODEL_H
 #define GUNDAM_CUDA_GRADIENT_MODEL_H
 #include "CudaGradientSemantics.h"
+#include "DialProgramValidation.h"
 #include "GradientModel.h"
 #include "GradientValidation.h"
 
@@ -16,7 +17,7 @@ namespace Backends {
       gradientIndex(instruction.dial.payloadOffset); gradientIndex(instruction.dial.payloadSize);
     }
   }
-  struct CudaGradientDirection { DeviceIndex dial, input, scratch, stack, external; };
+  struct CudaGradientDirection { DeviceIndex dial, input, scratch, stack, external, outputSlot; };
   // Original dial numbering, independent of value-executor remapping, compact
   // policies and deduplicated program templates. No dense event/parameter map.
   struct CudaGradientModel {
@@ -38,6 +39,7 @@ namespace Backends {
     void build(const EngineView& view_) {
       *this = CudaGradientModel(); validateCudaGradient(view_);
       const auto& m = view_.propagation;
+      const auto outputs = packCompositeOutputs(m);
       bins = packBins(packLikelihood<double>(view_.likelihood, m.totalBins), m.totalBins);
       for( const auto& f : m.formulaPrograms ){
         formulas.push_back({instructions.size(),f.instructions.size(),constants.size(),f.stackSize,f.nativePlan});
@@ -48,9 +50,11 @@ namespace Backends {
         const auto& dial = m.dials[i];
         inputOffsets.push_back(gradientIndex(directions.size()));
         std::size_t frame = dial.inputCount, stack = 0;
+        DeviceIndex outputSlot = DeviceIndex(-1);
         if( dial.type == BackendDialType::Formula ) stack = m.formulaPrograms.at(dial.formulaProgramIndex).stackSize;
         if( dial.type == BackendDialType::Composite ){
           const auto& p = m.compositePrograms.at(dial.compositeProgram); frame = p.scratchSize();
+          outputSlot = gradientIndex(outputs.slot(i, p.outputSlot));
           for( std::size_t j = 0; j < p.instructionCount; ++j ){
             const auto& node = m.compositeInstructions.at(p.firstInstruction+j).dial;
             if( node.type == BackendDialType::Formula ) stack = std::max(stack,m.formulaPrograms.at(node.formulaProgramIndex).stackSize);
@@ -59,7 +63,7 @@ namespace Backends {
         const bool producer = dial.type == BackendDialType::ExternalWeight || isTableDial(dial.type);
         for( std::size_t j = 0; j < std::max(std::size_t(1),dial.inputCount); ++j ){
           directions.push_back({gradientIndex(i),gradientIndex(j),gradientIndex(scratchSize),gradientIndex(scratchSize+frame),
-            producer && j < dial.inputCount ? gradientIndex(externalCount++) : std::numeric_limits<DeviceIndex>::max()});
+            producer && j < dial.inputCount ? gradientIndex(externalCount++) : std::numeric_limits<DeviceIndex>::max(), outputSlot});
           scratchSize += frame+stack; gradientIndex(scratchSize);
         }
       }

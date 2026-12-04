@@ -23,6 +23,8 @@ kernel void evaluate_propagation_dials(
     device const DeviceCompositeInstruction* compositeInstructions [[buffer(15)]],
     device ObservableScalar* programScratch [[buffer(16)]],
     device const uint* compositeBindings [[buffer(17)]],
+    device const DeviceCompositeOutputRange* outputRanges [[buffer(18)]],
+    device const DeviceCompositeOutput* outputs [[buffer(19)]],
     uint gid [[thread_position_in_grid]]) {
   if( gid >= control.dialCount ){ return; }
   uint dialIndex = gid;
@@ -45,9 +47,17 @@ kernel void evaluate_propagation_dials(
                 formulaInstructions, formulaConstants, programInputs, parameters, stack, stack, nullptr);
   }
   else if( kind == BackendDialType::Composite ){
+    DeviceCompositeOutputRange range;
+    if( control.hasCompositeOutputs ){ range = outputRanges[dialIndex]; }
+    if( range.first != DeviceIndex(-1) && range.count == 0 ){ return; }
     value = evaluate_composite_program(dial, inputRanges[dialIndex], compositePrograms,
                 compositeInstructions, formulas, formulaInstructions, formulaConstants,
                 programInputs, dialInputs, parameters, payloads, programScratch, compositeBindings);
+    for( uint j = 0; j < range.count; ++j ){
+      auto output = outputs[range.first + j];
+      responses[output.dial] = Semantics::processResponse(programScratch[dial.scratchOffset + output.slot], dials[output.dial]);
+    }
+    if( range.count ){ return; }
   }
   else if( kind == BackendDialType::ExternalWeight ){ value = externalWeights[dial.externalIndex]; }
   else if( kind == BackendDialType::Tabulated || kind == BackendDialType::Kriged ){

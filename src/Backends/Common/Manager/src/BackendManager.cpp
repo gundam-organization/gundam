@@ -305,13 +305,13 @@ void Backends::BackendManager::updateDataHistograms() {
   }
 }
 
-void Backends::BackendManager::buildEngineLayout(NativeDialProgramModel* nativePrograms_, bool allowCompositeOutputs_) {
+void Backends::BackendManager::buildEngineLayout(NativeDialProgramModel* nativePrograms_) {
   _isGradientValidated_ = false;
   LogThrowIf(_likelihoodInterfacePtr_ == nullptr, "BackendManager requires a LikelihoodInterface before activation.");
   LogInfo << "Preparing backend model on CPU (events, dials, binning and likelihood)..." << std::endl;
   const auto start = std::chrono::steady_clock::now();
   auto layout = std::make_shared<EngineLayout>();
-  layout->build(*_likelihoodInterfacePtr_, nativePrograms_, allowCompositeOutputs_);
+  layout->build(*_likelihoodInterfacePtr_, nativePrograms_);
   LogThrowIf(layout->view.likelihood.samples.size() != _ignoredBinsAtPrior_.size(),
              "Cannot change the likelihood sample list after initialization.");
   for( std::size_t i = 0; i < _ignoredBinsAtPrior_.size(); ++i ){
@@ -401,13 +401,12 @@ void Backends::BackendManager::activateImpl(const std::string& name_, const Conf
   auto replacement = makeBackend(name_);
   replacement->configure(config);
   deactivateBackend();
-  auto* cpu = dynamic_cast<CpuBackend*>(replacement.get());
+  auto* cpu = not prepareGradient_ ? dynamic_cast<CpuBackend*>(replacement.get()) : nullptr;
   NativeDialProgramModel nativePrograms;
-  const bool packNativePrograms = cpu != nullptr and not prepareGradient_;
-  buildEngineLayout(packNativePrograms ? &nativePrograms : nullptr, cpu != nullptr);
+  buildEngineLayout(cpu != nullptr ? &nativePrograms : nullptr);
   // Publish only after a successful build; failures release partially allocated buffers.
   auto view = std::shared_ptr<const EngineView>(_backendEngineLayout_, &_backendEngineLayout_->view);
-  if( packNativePrograms ){ cpu->buildWithNativePrograms(std::move(view), std::move(nativePrograms)); }
+  if( cpu != nullptr ){ cpu->buildWithNativePrograms(std::move(view), std::move(nativePrograms)); }
   else{ replacement->buildShared(std::move(view)); }
   const bool released = replacement->releaseHostDialDescriptors(_backendEngineLayout_->view, prepareGradient_);
   _rebuildForGradient_ = released and not prepareGradient_;

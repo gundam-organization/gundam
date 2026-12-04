@@ -1,6 +1,7 @@
 #ifndef GUNDAM_MPS_GRADIENT_MODEL_H
 #define GUNDAM_MPS_GRADIENT_MODEL_H
 #include "MpsGradientTypes.h"
+#include "DialProgramValidation.h"
 #include "GradientModel.h"
 #include "GradientValidation.h"
 
@@ -36,6 +37,7 @@ namespace Backends {
       *this = MpsGradientModel();
       validateMpsGradient(view_);
       const auto& m = view_.propagation;
+      const auto outputs = packCompositeOutputs(m);
       work = {gradientIndex(m.events.size()), 0, gradientIndex(m.totalBins), gradientIndex(m.parameterCount),
         m.hasReweightCap ? ObservableScalar(m.maxReweight) : ObservableScalar(0), DeviceIndex(m.hasReweightCap), 0};
       bins = packBins(packLikelihood<ObservableScalar>(view_.likelihood, m.totalBins), m.totalBins);
@@ -49,8 +51,10 @@ namespace Backends {
         }
         inputOffsets.push_back(gradientIndex(inputs.size()));
         std::size_t scratch = 0;
+        DeviceIndex outputSlot = 0;
         if( dial.type == BackendDialType::Composite ){
           const auto& program = m.compositePrograms.at(dial.compositeProgram);
+          outputSlot = gradientIndex(outputs.slot(i, program.outputSlot));
           const auto stackOffset = program.scratchSize();
           scratch = stackOffset;
           for( std::size_t j = 0; j < program.instructionCount; ++j ){
@@ -63,7 +67,7 @@ namespace Backends {
         const bool producer = dial.type == BackendDialType::ExternalWeight or isTableDial(dial.type);
         for( std::size_t j = 0; j < dial.inputCount; ++j ){
           inputs.push_back({gradientIndex(i), gradientIndex(j), gradientIndex(scratchSize),
-            producer ? gradientIndex(externalCount++) : 0});
+            producer ? gradientIndex(externalCount++) : 0, outputSlot});
           scratchSize += scratch;
           gradientIndex(scratchSize);
         }

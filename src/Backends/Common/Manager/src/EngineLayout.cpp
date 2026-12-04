@@ -268,7 +268,7 @@ namespace {
   }
 
   void buildEngineView(Backends::EngineView& view_, Backends::EngineBindings& bindings_, LikelihoodInterface& likelihoodInterface_,
-                       Backends::NativeDialProgramModel* nativePrograms_, bool allowCompositeOutputs_) {
+                       Backends::NativeDialProgramModel* nativePrograms_) {
     auto& propagation = view_.propagation;
     auto& likelihood = view_.likelihood;
 
@@ -341,7 +341,6 @@ namespace {
         const auto* dial = interface->getDialBaseRef();
         LogThrowIf(dial == nullptr, "Null DialBase while building EngineView.");
         if( const auto* output = dynamic_cast<const CompositeOutputDial*>(dial) ){
-          LogThrowIf(not allowCompositeOutputs_, "Multiple composite outputs currently require the CPU backend.");
           if( output->getOutput() == 0 ){
             ++sizes.compositePrograms;
             sizes.countComposite(output->getGraph());
@@ -712,9 +711,8 @@ void Backends::EngineLayout::clear() {
   bindings.clear();
 }
 
-void Backends::EngineLayout::build(LikelihoodInterface& likelihoodInterface_, NativeDialProgramModel* nativePrograms_,
-                                   bool allowCompositeOutputs_) {
+void Backends::EngineLayout::build(LikelihoodInterface& likelihoodInterface_, NativeDialProgramModel* nativePrograms_) {
   clear();
   bindings.build(likelihoodInterface_);
-  buildEngineView(view, bindings, likelihoodInterface_, nativePrograms_, allowCompositeOutputs_);
+  buildEngineView(view, bindings, likelihoodInterface_, nativePrograms_);
 }

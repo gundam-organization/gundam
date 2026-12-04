@@ -14,8 +14,7 @@ namespace Backends {
     EngineBindings bindings{};
 
     void clear();
-    void build(LikelihoodInterface& likelihoodInterface_, NativeDialProgramModel* nativePrograms_ = nullptr,
-               bool allowCompositeOutputs_ = false);
+    void build(LikelihoodInterface& likelihoodInterface_, NativeDialProgramModel* nativePrograms_ = nullptr);
     [[nodiscard]] bool empty() const { return view.empty() and bindings.empty(); }
   };
 

@@ -26,6 +26,7 @@ def main():
             composite.compare = partial(originalComposite, exact=False, **options)
             formula.compare = partial(originalFormula, **options)
             composite.main()
+            composite.compare_multiple_outputs(Path.cwd() / '723BackendsCpuCompositeDials.root', **options)
             formula.main()
     print('SUCCESS: CUDA formulas and composites match ROOT in both modes and layouts.')
 

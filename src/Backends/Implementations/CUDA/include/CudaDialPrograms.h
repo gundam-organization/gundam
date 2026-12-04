@@ -24,6 +24,8 @@ namespace Backends {
     double* scratch{};
     const NativeCompositeInstance* compositeInstances{};
     const std::size_t* compositeNodeData{};
+    const DeviceCompositeOutputRange* compositeOutputRanges{};
+    const DeviceCompositeOutput* compositeOutputs{};
   };
 
   template<typename InputReader>
@@ -88,6 +90,14 @@ namespace Backends {
       const BackendDialDescriptor& root_, const double* parameters_, double* scratch_, double* formulaScratch_) {
     return evaluateNativeComposite<Detail::CudaCompositeOperations>(
         model_, root_, parameters_, scratch_, formulaScratch_);
+  }
+
+  GUNDAM_BACKEND_FORCE_INLINE GUNDAM_BACKEND_HOST_DEVICE
+  bool evaluateCudaCompositeNodes(const CudaProgramView& view_, const BackendDialDescriptor& dial_,
+      const double* parameters_, double* scratch_) {
+    const auto& program = Detail::CudaCompositeOperations::program(view_, dial_);
+    return evaluateNativeCompositeNodes<Detail::CudaCompositeOperations>(
+        view_, dial_, parameters_, scratch_, scratch_ + program.inputCount + program.instructionCount);
   }
 
   GUNDAM_BACKEND_FORCE_INLINE GUNDAM_BACKEND_HOST_DEVICE

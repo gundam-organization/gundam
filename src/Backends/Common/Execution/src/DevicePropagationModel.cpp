@@ -100,6 +100,9 @@ void Backends::DevicePropagationModel::build(
   histogramBins = index(std::size_t(model_.totalBins) + model_.samples.size());
   const auto emit = [&](Section section_){ if( emit_ ){ emit_(section_); } };
   validateCompositePrograms(model_);
+  auto outputs = packCompositeOutputs(model_);
+  compositeOutputRanges = std::move(outputs.ranges);
+  compositeOutputs = std::move(outputs.outputs);
   for( const auto& program : model_.formulaPrograms ){
     program.validate();
     formulaPrograms.push_back({index(formulaInstructions.size()), index(program.instructions.size()),
@@ -215,6 +218,8 @@ void Backends::DevicePropagationModel::build(
   if( hasInputRanges ){ dialInputRanges.reserve(model_.dials.size()); }
   dials.reserve(model_.dials.size());
   for( const auto& dial : model_.dials ){
+    const auto outputRange = compositeOutputRanges.empty() ? DeviceCompositeOutputRange{} : compositeOutputRanges[dials.size()];
+    const bool followsComposite = outputRange.first != DeviceIndex(-1) and outputRange.count == 0;
     Semantics::validateSurfaceDial(model_, dial);
     validateFormulaDial(model_, dial);
     DevicePropagationDial packed = packDial(dial);
@@ -228,12 +233,12 @@ void Backends::DevicePropagationModel::build(
         throw std::runtime_error("Event-variable dial inputs require an event-context evaluator.");
       }
       if( input.parameterIndex >= model_.parameterCount ){ throw std::runtime_error("Dial parameter input is out of range."); }
-      if( surface or composite ){
+      if( surface or (composite and not followsComposite) ){
         dialInputs.push_back({DeviceIndex(DialInputSource::Parameter), index(input.parameterIndex), DeviceIndex(input.useMirror),
                               scalar(input.mirrorMin), scalar(input.mirrorRange)});
       }
     }
-    if( hasInputRanges ){ dialInputRanges.push_back((surface or composite) ? range : DeviceDialInputRange{0, 0}); }
+    if( hasInputRanges ){ dialInputRanges.push_back((surface or (composite and not followsComposite)) ? range : DeviceDialInputRange{0, 0}); }
     if( formula or composite ){
       std::size_t scratchSize{0};
       packed.scratchOffset = index(programScratchSize);
@@ -248,7 +253,7 @@ void Backends::DevicePropagationModel::build(
         packed.firstProgramInput = instance.firstBinding;
         const auto& program = model_.compositePrograms[dial.compositeProgram];
         packed.stackOffset = index(program.scratchSize());
-        scratchSize = program.scratchSize() + instance.stackSize;
+        if( not followsComposite ){ scratchSize = program.scratchSize() + instance.stackSize; }
       }
       programScratchSize = index(programScratchSize + scratchSize);
     }

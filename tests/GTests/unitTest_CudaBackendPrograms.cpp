@@ -273,6 +273,63 @@ TEST(CudaBackendPrograms, CompactChainsShareTemplatesAndPreserveAllEdges) {
   }
 }
 
+TEST(CudaBackendPrograms, SharedOutputsUseOneFrameAfterDialReordering) {
+  auto view = chainModel(BackendDialType::GeneralSpline, true);
+  auto& model = view.propagation;
+  auto projection = model.dials.front();
+  projection.hasMaxResponse = true;
+  projection.maxResponse = 1.15;
+  model.dials.insert(model.dials.begin() + 1, projection);
+  // Put an ordinary dial before the reordered program roots in CUDA.
+  BackendDialDescriptor norm;
+  norm.inputCount = 1;
+  model.dials.push_back(norm);
+  for( auto& index : model.eventDialIndices ){ if( index != 0 ){ ++index; } }
+  model.eventDialIndices.push_back(1);
+  EventView event;
+  event.resultIndex = model.events.size();
+  event.globalBinIndex = 0;
+  model.events.push_back(event);
+  model.eventWeights.push_back({1., model.eventDialIndices.size() - 1, 1});
+  model.compositeOutputGroups.push_back({0, 0, 0, 2});
+  model.compositeOutputSlots = {4, 2};
+
+  const auto packed = makeCudaWeightModel(view);
+  ASSERT_FALSE(packed.onlyFastPrograms);
+  ASSERT_EQ(packed.compositeOutputs.size(), 2u);
+  const auto leader = packed.eventDialIndices.front();
+  const auto follower = packed.eventDialIndices.back();
+  ASSERT_NE(leader, 0u);
+  EXPECT_EQ(packed.compositeOutputRanges[leader].count, 2u);
+  EXPECT_EQ(packed.compositeOutputRanges[follower].count, 0u);
+  EXPECT_EQ(packed.compositeOutputs[0].dial, leader);
+  EXPECT_EQ(packed.compositeOutputs[1].dial, follower);
+  EXPECT_EQ(packed.dials[leader].compositeProgram, packed.dials[follower].compositeProgram);
+
+  std::vector<double> scratch(packed.programScratchSize);
+  const CudaProgramView program{packed.formulaPrograms.data(), packed.formulaInstructions.data(),
+      packed.formulaConstants.data(), packed.formulaInputs.data(), packed.compositePrograms.data(),
+      packed.compositeInstructions.data(), packed.compositeInputs.data(), packed.inputs.data(),
+      packed.payloads.data(), packed.programScratchOffsets.data(), scratch.data(),
+      packed.compositeInstances.data(), packed.compositeNodeData.data(),
+      packed.compositeOutputRanges.data(), packed.compositeOutputs.data()};
+  auto* frame = scratch.data() + packed.programScratchOffsets.at(leader);
+  const auto& chain = packed.compositePrograms[packed.compositeInstances[0].programIndex];
+  ASSERT_TRUE(chain.isChain);
+  const auto& tail = packed.compositeInstructions[chain.firstInstruction + 2].dial;
+  const auto& head = packed.compositeInstructions[chain.firstInstruction].dial;
+  EXPECT_EQ(packed.programScratchSize, chain.scratchSize() +
+      std::max(packed.formulaPrograms[head.formulaProgramIndex].stackSize,
+               packed.formulaPrograms[tail.formulaProgramIndex].stackSize));
+  const std::vector<double> point{.31, .12};
+  ASSERT_TRUE(evaluateCudaCompositeNodes(program, packed.dials[leader], point.data(), frame));
+  std::vector<double> reference(chain.scratchSize()), formulaScratch(128);
+  const auto expected = evaluateComposite(model, model.dials[0], point.data(), reference.data(), formulaScratch.data());
+  EXPECT_NEAR(Semantics::clampDialResponse(packed.dials[leader], frame[4]), expected, 1e-13);
+  EXPECT_NEAR(Semantics::clampDialResponse(packed.dials[follower], frame[2]),
+              Semantics::clampDialResponse(model.dials[1], reference[2]), 1e-13);
+}
+
 TEST(CudaBackendPrograms, DependencyRangesRemainDirectAboveHalfCoverage) {
   auto view = chainModel(BackendDialType::Graph, false);
   auto& m = view.propagation;

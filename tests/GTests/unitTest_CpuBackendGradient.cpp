@@ -135,7 +135,7 @@ namespace {
           producer = snapshot.externalDialGradients[row][d.input];
         }
         local.push_back(CudaGradient::evaluate(program,d.dial,d.input,snapshot.parameters.values.data(),external.data(),
-                          producer,scratch.data()+d.scratch,scratch.data()+d.stack));
+                          producer,scratch.data()+d.scratch,scratch.data()+d.stack,d.outputSlot));
       }
       const auto& sums = getHistogramSumsHostView(token_);
       const auto& squares = getHistogramSumSquaresHostView(token_);

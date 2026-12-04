@@ -29,6 +29,8 @@ namespace Backends {
     // Per instance, one payload offset per instruction followed by the
     // high/low float words of event-bound constants.
     std::vector<DeviceIndex> compositeBindings;
+    std::vector<DeviceCompositeOutputRange> compositeOutputRanges;
+    std::vector<DeviceCompositeOutput> compositeOutputs;
     std::size_t programScratchSize{0};
     DeviceIndex contributionCapacity{0};
     DeviceIndex histogramBins{0};

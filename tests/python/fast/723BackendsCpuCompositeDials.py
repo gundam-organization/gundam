@@ -71,7 +71,7 @@ def compare_gradient(path, dial, backend_type=None):
             assert math.isclose(actual, numeric, rel_tol=3e-5, abs_tol=3e-6), (point, actual, numeric)
 
 
-def compare_multiple_outputs(path, traversal):
+def compare_multiple_outputs(path, traversal=None, backendType='CPU', backendConfig=None):
     p, q = {'parameterName': 'p'}, {'parameterName': 'q'}
     x = {'eventVariable': 'X'}
     momentum = {'dialResponse': 'momentum'}
@@ -92,13 +92,14 @@ def compare_multiple_outputs(path, traversal):
         config = helpers.make_config(path, copy.deepcopy(dial))
         likelihood = config['likelihoodInterfaceConfig']
         likelihood['backendManagerConfig'] = {
-            'isEnabled': backend, 'useBackend': 'CPU',
+            'isEnabled': backend, 'useBackend': backendType,
+            'options': [{'name': backendType, **(backendConfig or {})}],
         }
         sample = likelihood['propagatorConfig']['sampleSetConfig']['sampleList'][0]
         sample['binningResponse'] = {'isEnabled': True, 'variables': [{'name': 'X', 'width': .4}]}
         config['minimizerConfig'] = {'useNormalizedFitSpace': False}
         engine = helpers.build(config)
-        if backend:
+        if backend and traversal is not None:
             engine.getBackendsManager().setDiagnosticCpuCacheTraversal(traversal)
         engines.append(engine)
 
@@ -120,7 +121,7 @@ def compare_multiple_outputs(path, traversal):
             for expected, value in zip(reference, actual):
                 helpers.close(value, expected)
 
-    # This also exercises rebuilding the CPU model with gradient descriptors.
+    # This also exercises building the gradient model with gradient descriptors.
     minimizer = engines[1].getMinimizer()
     point = [.37, .21]
     for index, analytic in enumerate(minimizer.evalFitGradientAt(point)):

@@ -152,6 +152,8 @@ namespace {
     DeviceBuffer<Backends::FormulaInput> formulaInputs;
     DeviceBuffer<Backends::NativeCompositeTemplate> compositePrograms;
     DeviceBuffer<Backends::NativeCompositeInstance> compositeInstances;
+    DeviceBuffer<Backends::DeviceCompositeOutputRange> compositeOutputRanges;
+    DeviceBuffer<Backends::DeviceCompositeOutput> compositeOutputs;
     DeviceBuffer<std::size_t> compositeNodeData;
     DeviceBuffer<Backends::CompositeInstruction> compositeInstructions;
     DeviceBuffer<Backends::BackendDialInputDescriptor> compositeInputs;
@@ -159,7 +161,8 @@ namespace {
     Backends::CudaProgramView programView() const {
       return {formulaPrograms.data, formulaInstructions.data, formulaConstants.data, formulaInputs.data,
               compositePrograms.data, compositeInstructions.data, compositeInputs.data, inputs.data,
-              payloads.data, programScratchOffsets.data, programScratch.data, compositeInstances.data, compositeNodeData.data};
+              payloads.data, programScratchOffsets.data, programScratch.data, compositeInstances.data, compositeNodeData.data,
+              compositeOutputRanges.data, compositeOutputs.data};
     }
     std::vector<Backends::CudaExternalGroup> externalGroups{};
     std::vector<std::uint64_t> externalGenerations{}, currentExternalGenerations{};
@@ -219,6 +222,23 @@ namespace {
     // External/table dials are evaluated by their generation-dependent kernel.
     if( dial.type == BackendDialType::ExternalWeight or dial.type == BackendDialType::Tabulated
         or dial.type == BackendDialType::Kriged ){ return; }
+    if constexpr( programMode_ == 1 ){
+      if( dial.type == BackendDialType::Composite and programs_.compositeOutputRanges != nullptr ){
+        const auto range = programs_.compositeOutputRanges[i];
+        if( range.first != DeviceIndex(-1) ){
+          if( range.count == 0 ){ return; }
+          auto* scratch = programs_.scratch + programs_.scratchOffsets[i];
+          const bool valid = evaluateCudaCompositeNodes(programs_, dial, parameters_, scratch);
+          for( DeviceIndex j = 0; j < range.count; ++j ){
+            const auto output = programs_.compositeOutputs[range.first + j];
+            const double response = valid ? Semantics::clampDialResponse(dials_[output.dial], scratch[output.slot]) : NAN;
+            if( not ::isfinite(response) ){ atomicExch(error_, 1); }
+            responses_[output.dial] = ::isfinite(response) ? response : 0.;
+          }
+          return;
+        }
+      }
+    }
     if constexpr( programMode_ != 0 ){
       if( dial.type == BackendDialType::Formula or dial.type == BackendDialType::Composite ){
         const double response = [&](){
@@ -692,7 +712,7 @@ namespace {
     if( i >= count_ ) return;
     auto d = directions_[i];
     auto value = Backends::CudaGradient::evaluate(view_,d.dial,d.input,parameters_,external_,
-        d.external == UINT_MAX ? 0. : producerSlopes_[d.external],scratch_+d.scratch,scratch_+d.stack);
+        d.external == UINT_MAX ? 0. : producerSlopes_[d.external],scratch_+d.scratch,scratch_+d.stack,d.outputSlot);
     out_[i] = {value.value,value.slope};
   }
   __global__ void gradientBins(const Backends::LikelihoodBin<double>* bins_, const double* sums_, const double* squares_,
@@ -788,6 +808,8 @@ void Backends::CudaDeviceContext::build(const CudaWeightModel& model_, const Pro
     b.formulaInputs.upload(model_.formulaInputs, _impl_->stream);
     b.compositePrograms.upload(model_.compositePrograms, _impl_->stream);
     b.compositeInstances.upload(model_.compositeInstances, _impl_->stream);
+    b.compositeOutputRanges.upload(model_.compositeOutputRanges, _impl_->stream);
+    b.compositeOutputs.upload(model_.compositeOutputs, _impl_->stream);
     b.compositeNodeData.upload(model_.compositeNodeData, _impl_->stream);
     b.compositeInstructions.upload(model_.compositeInstructions, _impl_->stream);
     b.compositeInputs.upload(model_.compositeInputs, _impl_->stream);
@@ -1386,7 +1408,7 @@ Backends::BackendResourceUsage Backends::CudaDeviceContext::getResourceUsage() c
   usage.allocatedBytes = allocatedBufferBytes(
       b.likelihoodBins, b.likelihoodPartials, b.likelihoodTotal,
       b.formulaPrograms, b.formulaInstructions, b.formulaConstants, b.formulaInputs,
-      b.compositePrograms, b.compositeInstances, b.compositeNodeData, b.compositeInstructions, b.compositeInputs, b.programScratchOffsets, b.programScratch,
+      b.compositePrograms, b.compositeInstances, b.compositeOutputRanges, b.compositeOutputs, b.compositeNodeData, b.compositeInstructions, b.compositeInputs, b.programScratchOffsets, b.programScratch,
       b.selectedEventGroups, b.events, b.dials, b.compactDialFields, b.compactDialPolicies, b.inputs, b.payloads, b.parameters,
       b.responses, b.previousInputs, b.previousSecondInputs, b.weights, b.sums,
       b.fullWeights, b.residualSums, b.residualSquares, b.binFactors, b.binFactorOffsets, b.factoredDialMask,

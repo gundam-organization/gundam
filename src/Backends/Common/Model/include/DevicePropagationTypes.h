@@ -86,6 +86,11 @@ namespace Backends {
     DeviceIndex firstInput, inputCount;
     ObservableScalar inputMin, inputMax;
   };
+  struct DeviceCompositeOutput { DeviceIndex dial, slot; };
+  struct DeviceCompositeOutputRange {
+    // All projections have an output entry. Only the leader owns the range.
+    DeviceIndex first{DeviceIndex(-1)}, count{0};
+  };
   struct DeviceCompositeProgram {
     DeviceIndex firstInstruction, instructionCount, inputCount, outputSlot;
   };
@@ -124,7 +129,7 @@ namespace Backends {
     DeviceIndex updateVariables, forceBinning, firstPropagation, editCount;
     DeviceIndex updateWeights, dialRangeCount;
     DeviceIndex eventCount, histogramBins, dialCount, sampleCount;
-    DeviceIndex hasReweightCap;
+    DeviceIndex hasReweightCap, hasCompositeOutputs;
     ObservableScalar maxReweight;
     DeviceBinFactorMode binFactorMode;
   };

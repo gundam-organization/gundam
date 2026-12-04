@@ -88,6 +88,8 @@ namespace Backends {
     std::vector<FormulaInput> formulaInputs{};
     std::vector<NativeCompositeTemplate> compositePrograms{};
     std::vector<NativeCompositeInstance> compositeInstances{};
+    std::vector<DeviceCompositeOutputRange> compositeOutputRanges{};
+    std::vector<DeviceCompositeOutput> compositeOutputs{};
     std::vector<std::size_t> compositeNodeData{};
     std::vector<CompositeInstruction> compositeInstructions{};
     std::vector<BackendDialInputDescriptor> compositeInputs{};

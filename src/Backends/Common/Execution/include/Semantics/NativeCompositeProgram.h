@@ -89,15 +89,10 @@ namespace Backends {
     value = Operations::fastFormula(model_, third.dial, readThird);
     return Semantics::clampDialResponse(root_, Semantics::clampDialResponse(third.dial, value));
   }
-  template<typename Operations, bool AllowChain = true, typename Model, typename Root>
+  template<typename Operations, typename Model, typename Root>
   GUNDAM_BACKEND_FORCE_INLINE GUNDAM_BACKEND_HOST_DEVICE
-  double evaluateNativeComposite(const Model& model_, const Root& root_,
+  bool evaluateNativeCompositeNodes(const Model& model_, const Root& root_,
       const double* parameters_, double* scratch_, double* formulaScratch_) {
-    if constexpr( Operations::packed and AllowChain ){
-      if( Operations::program(model_, root_).isChain ){
-        return evaluateNativeCompositeChain<Operations>(model_, root_, parameters_);
-      }
-    }
     const auto& program = Operations::program(model_, root_);
     for( std::size_t i = 0; i < program.inputCount; ++i ){
       const auto& input = model_.dialInputs[root_.firstInput + i];
@@ -125,11 +120,23 @@ namespace Backends {
         else{
           bool valid = true;
           response = evaluateNativeCompositeLeaf<false, Operations>(instruction, load(0), data, [&](){ return load(1); }, valid);
-          if constexpr( Operations::checkSplineInput ){ if( not valid ){ return NAN; } }
+          if constexpr( Operations::checkSplineInput ){ if( not valid ){ return false; } }
         }
       }
       scratch_[program.inputCount + i] = Semantics::clampDialResponse(dial, response);
     }
+    return true;
+  }
+
+  template<typename Operations, typename Model, typename Root>
+  GUNDAM_BACKEND_FORCE_INLINE GUNDAM_BACKEND_HOST_DEVICE
+  double evaluateNativeComposite(const Model& model_, const Root& root_,
+      const double* parameters_, double* scratch_, double* formulaScratch_) {
+    const auto& program = Operations::program(model_, root_);
+    if constexpr( Operations::packed ){
+      if( program.isChain ){ return evaluateNativeCompositeChain<Operations>(model_, root_, parameters_); }
+    }
+    if( not evaluateNativeCompositeNodes<Operations>(model_, root_, parameters_, scratch_, formulaScratch_) ){ return NAN; }
     return Semantics::clampDialResponse(root_, scratch_[program.outputSlot]);
   }
 }

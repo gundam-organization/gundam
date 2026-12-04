@@ -2,8 +2,61 @@
 #define GUNDAM_DIAL_PROGRAM_VALIDATION_H
 #include "EngineView.h"
 #include "Semantics/BackendDialSemantics.h"
+#include <limits>
 #include <stdexcept>
 namespace Backends {
+  struct PackedCompositeOutputs {
+    std::vector<DeviceCompositeOutputRange> ranges;
+    std::vector<DeviceCompositeOutput> outputs;
+
+    [[nodiscard]] std::size_t slot(std::size_t dial_, std::size_t fallback_) const {
+      if( ranges.empty() or ranges[dial_].first == DeviceIndex(-1) ){ return fallback_; }
+      return outputs[ranges[dial_].first].slot;
+    }
+  };
+
+  // Pack once per graph, keeping original indices for Metal and gradients,
+  // or remapping to the CUDA value executor's sorted dial order.
+  inline PackedCompositeOutputs packCompositeOutputs(const PropagationView& model_,
+      const std::vector<DeviceIndex>& destinations_ = {}){
+    PackedCompositeOutputs packed;
+    if( model_.compositeOutputGroups.empty() ){ return packed; }
+    const auto limit = std::numeric_limits<DeviceIndex>::max();
+    if( model_.dials.size() >= limit or model_.compositeOutputSlots.size() >= limit
+        or (not destinations_.empty() and destinations_.size() != model_.dials.size()) ){
+      throw std::runtime_error("Invalid device composite output layout size.");
+    }
+    packed.ranges.resize(model_.dials.size());
+    packed.outputs.reserve(model_.compositeOutputSlots.size());
+    for( const auto& group : model_.compositeOutputGroups ){
+      const auto& program = model_.compositePrograms.at(group.programIndex);
+      if( group.outputCount == 0 or group.firstDial > model_.dials.size()
+          or group.outputCount > model_.dials.size() - group.firstDial
+          or group.firstSlot > model_.compositeOutputSlots.size()
+          or group.outputCount > model_.compositeOutputSlots.size() - group.firstSlot
+          or group.outputCount >= limit - packed.outputs.size() ){
+        throw std::runtime_error("Invalid device composite output range.");
+      }
+      const auto& leader = model_.dials[group.firstDial];
+      for( std::size_t i = 0; i < group.outputCount; ++i ){
+        const auto original = group.firstDial + i;
+        const auto& dial = model_.dials[original];
+        const auto destination = destinations_.empty() ? original : destinations_[original];
+        const auto slot = model_.compositeOutputSlots[group.firstSlot + i];
+        auto& range = packed.ranges.at(destination);
+        if( range.first != DeviceIndex(-1) or dial.type != BackendDialType::Composite
+            or dial.compositeProgram != group.programIndex or dial.firstInput != leader.firstInput
+            or dial.inputCount != leader.inputCount or slot < program.inputCount
+            or slot >= program.scratchSize() or slot >= limit ){
+          throw std::runtime_error("Invalid device composite output dial or scratch slot.");
+        }
+        range = {DeviceIndex(packed.outputs.size()), i == 0 ? DeviceIndex(group.outputCount) : DeviceIndex(0)};
+        packed.outputs.push_back({DeviceIndex(destination), DeviceIndex(slot)});
+      }
+    }
+    return packed;
+  }
+
   inline void validateFormulaDial(const PropagationView& model_, const BackendDialDescriptor& dial_,
                                    std::size_t availableInputs_ = std::size_t(-1)) {
     if( dial_.type != BackendDialType::Formula ){ return; }

@@ -59,7 +59,7 @@ kernel void gradient_dials(
       }
       scratch[program.inputCount+j] = supervise(result, node);
     }
-    value = scratch[program.outputSlot];
+    value = scratch[direction.outputSlot];
   }
   else if( kind == BackendDialType::Formula ){
     uint parameter = dialInputs[range.first+direction.input].index;

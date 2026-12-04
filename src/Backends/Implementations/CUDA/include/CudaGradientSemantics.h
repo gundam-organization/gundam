@@ -215,7 +215,8 @@ Dual node(View view, BackendDialDescriptor dial, const BackendDialInputDescripto
 }
 GUNDAM_BACKEND_FORCE_INLINE GUNDAM_BACKEND_HOST_DEVICE
 Dual evaluate(View view, unsigned dialIndex, unsigned direction, const double* parameters,
-              const double* external, double producerSlope, Dual* scratch, Dual* stack) {
+              const double* external, double producerSlope, Dual* scratch, Dual* stack,
+              DeviceIndex outputSlot = DeviceIndex(-1)) {
   auto dial = view.dials[dialIndex];
   if( dial.type == BackendDialType::ExternalWeight || dial.type == BackendDialType::Tabulated || dial.type == BackendDialType::Kriged ){
     auto block = view.blocks[dial.externalBlockIndex];
@@ -278,7 +279,7 @@ Dual evaluate(View view, unsigned dialIndex, unsigned direction, const double* p
     auto leaf = view.nodes[program.firstInstruction+j].dial;
     scratch[program.inputCount+j] = node(view,leaf,leaf.inputCount ? view.edges+leaf.firstInput : nullptr,scratch,stack);
   }
-  return supervise(scratch[program.outputSlot],dial);
+  return supervise(scratch[outputSlot == DeviceIndex(-1) ? program.outputSlot : outputSlot],dial);
 }
 }
 #endif
