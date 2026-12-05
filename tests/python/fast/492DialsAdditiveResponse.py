@@ -174,10 +174,25 @@ def test_gradient(path, dial_type):
             assert math.isclose(analytic, numeric, rel_tol=1e-5, abs_tol=1e-6), (dial_type, analytic, numeric)
 
 
+def test_backend_rejected(path):
+    import GUNDAM
+
+    if not hasattr(GUNDAM, "BackendManager"):
+        return
+    config, _ = make_config(path)
+    config_path = path.with_name("backend.json")
+    config_path.write_text(json.dumps({"fitterEngineConfig": config}))
+    result = subprocess.run([executable("gundamFitter"), "-c", str(config_path),
+                             "-o", str(path.with_name("backend.root")), "-a", "-d", "--backend", "CPU"],
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    assert result.returncode != 0 and "Additive RF is not implemented for backends" in result.stdout, result.stdout
+
+
 if __name__ == "__main__":
     with TemporaryDirectory() as work:
         path = make_input(Path(work))
         test_response(path)
         test_gradient(path, None)
         test_gradient(path, "Graph")
+        test_backend_rejected(path)
     print("SUCCESS: Additive RF propagation, composition, MC variance and analytic gradients.")

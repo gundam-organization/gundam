@@ -255,8 +255,9 @@ std::future<bool> Propagator::applyParameters(){
 #ifdef GUNDAM_USING_CACHE_MANAGER
   // Trigger the reweight on the GPU.  This will fill the histograms, but most
   // of the time, leaves the event weights on the GPU.
-  std::future<bool> cacheManager;
-  if( not hasAdditiveResponse() ){ cacheManager = Cache::Manager::Fill(getSampleSet(),getEventDialCache()); }
+  LogThrowIf(hasAdditiveResponse() and Cache::Manager::IsCacheManagerEnabled(),
+      "Additive RF is not implemented for CacheManager. Use the original CPU propagation engine.");
+  std::future<bool> cacheManager = Cache::Manager::Fill(getSampleSet(),getEventDialCache());
   if (cacheManager.valid() and not Cache::Manager::IsForceCpuCalculation()) {
     return cacheManager;  // The cacheManager future could be returned.
   }

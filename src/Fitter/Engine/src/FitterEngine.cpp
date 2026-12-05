@@ -101,6 +101,8 @@ void FitterEngine::configureImpl(){
   }
   else { _backendsManager_.setConfig(ConfigReader()); }
   _backendsManager_.configure();
+  LogThrowIf(_backendsManager_.isEnabled() and getLikelihoodInterface().getModelPropagator().hasAdditiveResponse(),
+      "Additive RF is not implemented for backends. Use the original propagation engine.");
 #endif
 
   if( getLikelihoodInterface().getModelPropagator().getConfig().hasField("scanConfig") ){

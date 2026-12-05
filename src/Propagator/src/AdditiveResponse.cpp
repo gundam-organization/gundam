@@ -186,11 +186,11 @@ void AdditiveResponse::bind(const SampleSet& samples_, const EventDialCache& cac
       if( entry == nullptr or entry->getIndices().sample != response.index ){ continue; }
       const auto& event = *entry;
       const auto& values = event.getVariables();
-      const double energy = values.getVarList().at(energyIndex).getVarAsDouble();
+      const double energy = values.getDouble(energyIndex);
       if( event.getIndices().bin < 0 or not std::isfinite(energy)
           or energy < _trueEdges_.front() or energy >= _trueEdges_.back() ){ continue; }
       const auto bin = int(std::upper_bound(_trueEdges_.begin(), _trueEdges_.end(), energy) - _trueEdges_.begin()) - 1;
-      const double channel = values.getVarList().at(channelIndex).getVarAsDouble(), category = values.getVarList().at(categoryIndex).getVarAsDouble();
+      const double channel = values.getDouble(channelIndex), category = values.getDouble(categoryIndex);
       LogThrowIf(not std::isfinite(channel) or not std::isfinite(category)
           or channel != std::trunc(channel) or category != std::trunc(category)
           or std::abs(channel) > std::numeric_limits<int>::max() or std::abs(category) > std::numeric_limits<int>::max(),
