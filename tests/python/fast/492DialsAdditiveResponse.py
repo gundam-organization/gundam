@@ -133,8 +133,13 @@ def make_config(path, inclusive=False, tree_binning=False):
     return config, parameters
 
 
-def test_response(path, inclusive=False, tree_binning=False):
+def test_response(path, inclusive=False, tree_binning=False, split_path=False):
     config, parameters = make_config(path, inclusive, tree_binning)
+    if split_path:
+        response = config["likelihoodInterfaceConfig"]["propagatorConfig"]["additiveResponseConfig"]
+        response_sample = response["samples"][0]
+        del response_sample["binnedDialsPath"]
+        response_sample.update(dialsFilePath=str(path), dialsTreePath="treeResponses", dialsBranch="graph")
     sample = "inclusive" if inclusive else "sample"
     config_path = path.with_name("config.json")
 
@@ -188,5 +193,6 @@ if __name__ == "__main__":
         test_response(path)
         test_response(path, inclusive=True)
         test_response(path, tree_binning=True)
+        test_response(path, tree_binning=True, split_path=True)
         test_mismatched_metadata(path)
     print("SUCCESS: Additive RF propagation, composition, MC variance.")

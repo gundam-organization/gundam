@@ -19,6 +19,37 @@
 
 namespace RootUtils{
 
+  BinnedDialsPath parseBinnedDialsPath(const ConfigUtils::ConfigReader& config_){
+    auto filePath = config_.fetchValue<std::string>("dialsFilePath", "");
+    auto treePath = config_.fetchValue<std::string>("dialsTreePath", "");
+    auto branch = config_.fetchValue<std::string>("dialsBranch", "");
+    LogThrowIf(config_.hasField("dialsBranch") and branch.empty(), "dialsBranch must not be empty");
+
+    // Merge redundant declarations only when they identify the same source.
+    auto mergePath = [](std::string& target_, const std::string& value_, const char* field_){
+      LogThrowIf(value_.empty(), "Empty " << field_ << " in binned dial path");
+      LogThrowIf(not target_.empty() and target_ != value_, "Conflicting " << field_ << " in binned dial definition");
+      target_ = value_;
+    };
+    const auto branchSeparator = treePath.rfind(':');
+    if( branchSeparator != std::string::npos ){
+      mergePath(branch, treePath.substr(branchSeparator + 1), "dialsBranch");
+      treePath.resize(branchSeparator);
+      LogThrowIf(treePath.empty(), "Empty dialsTreePath in binned dial path");
+    }
+    if( config_.hasField("binnedDialsPath") ){
+      const auto path = config_.fetchValue<std::string>("binnedDialsPath");
+      const auto source = GenericToolbox::parseRootObjectPath(path);
+      const auto sourceSeparator = source.objectPath.rfind(':');
+      LogThrowIf(not source.hasObjectPath or sourceSeparator == std::string::npos,
+                 "binnedDialsPath must use file.root:tree:branch syntax: " << path);
+      mergePath(filePath, source.filePath, "dialsFilePath");
+      mergePath(treePath, source.objectPath.substr(0, sourceSeparator), "dialsTreePath");
+      mergePath(branch, source.objectPath.substr(sourceSeparator + 1), "dialsBranch");
+    }
+    return {std::move(filePath), std::move(treePath), std::move(branch)};
+  }
+
   void TreeBinning::configure(TTree& tree_, ConfigUtils::ConfigReader definition_){
     LogThrowIf(not definition_.getConfig().is_array() or definition_.getConfig().empty(),
                "dialsBinningDefinition must be a non-empty list");

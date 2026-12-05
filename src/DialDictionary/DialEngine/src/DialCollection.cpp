@@ -1168,35 +1168,7 @@ bool DialCollection::initializeBinnedDials(const ConfigReader& dialsDefinition) 
   }
   // Keep bins and dials in source order.
 
-  // Get the filename for a file with the object array of dials (graphs)
-  // that will be applied based on the binning.
-  auto filePath = dialsDefinition.fetchValue<std::string>("dialsFilePath", "");
-  auto objPath = dialsDefinition.fetchValue<std::string>("dialsTreePath", "");
-  auto branchName = dialsDefinition.fetchValue<std::string>("dialsBranch", "");
-  LogThrowIf(dialsDefinition.hasField("dialsBranch") and branchName.empty(), "dialsBranch must not be empty");
-
-  // Merge redundant declarations only when they identify the same source.
-  auto mergePath = [](std::string& target_, const std::string& value_, const char* field_){
-    LogThrowIf(value_.empty(), "Empty " << field_ << " in binned dial path");
-    LogThrowIf(not target_.empty() and target_ != value_, "Conflicting " << field_ << " in binned dial definition");
-    target_ = value_;
-  };
-  const auto branchSeparator = objPath.rfind(':');
-  if( branchSeparator != std::string::npos ){
-    mergePath(branchName, objPath.substr(branchSeparator + 1), "dialsBranch");
-    objPath.resize(branchSeparator);
-    LogThrowIf(objPath.empty(), "Empty dialsTreePath in binned dial path");
-  }
-  if( dialsDefinition.hasField("binnedDialsPath") ){
-    const auto path = dialsDefinition.fetchValue<std::string>("binnedDialsPath");
-    const auto source = GenericToolbox::parseRootObjectPath(path);
-    const auto branchSeparator = source.objectPath.rfind(':');
-    LogThrowIf(not source.hasObjectPath or branchSeparator == std::string::npos,
-               "binnedDialsPath must use file.root:tree:branch syntax: " << path);
-    mergePath(filePath, source.filePath, "dialsFilePath");
-    mergePath(objPath, source.objectPath.substr(0, branchSeparator), "dialsTreePath");
-    mergePath(branchName, source.objectPath.substr(branchSeparator + 1), "dialsBranch");
-  }
+  auto [filePath, objPath, branchName] = RootUtils::parseBinnedDialsPath(dialsDefinition);
   LogThrowIf(not branchName.empty() and (objPath.empty() or dialsDefinition.hasField("dialsList")),
              "An explicit binned dial branch requires a tree and cannot be combined with dialsList");
   LogThrowIf(treeBinning and (objPath.empty() or dialsDefinition.hasField("dialsList")),

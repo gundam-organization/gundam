@@ -25,6 +25,14 @@ namespace RootUtils{
   // Use the destination file name as the saved canvas window title.
   void writeCanvas(TDirectory* dir_, TCanvas* canvas_, const std::string& saveName_ = "", bool forceWriteFile_ = false);
 
+  struct BinnedDialsPath {
+    std::string filePath;
+    std::string treePath;
+    std::string branch;
+  };
+
+  BinnedDialsPath parseBinnedDialsPath(const ConfigUtils::ConfigReader& config_);
+
   class TreeBinning {
   public:
     using Bounds = std::vector<std::pair<double, double>>;

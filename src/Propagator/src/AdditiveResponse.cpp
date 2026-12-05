@@ -6,8 +6,7 @@
 #include "SampleSet.h"
 
 #include "Logger.h"
-#include "GenericToolbox.Utils.h"
-#include "GenericToolbox.Root.h"
+#include "GenericToolbox.Os.h"
 
 #include <TFile.h>
 #include <TGraph.h>
@@ -59,6 +58,9 @@ void AdditiveResponse::prepare(ParametersManager &parameters_, const SampleSet &
       {"axes"},
       {"binning"},
       {"binnedDialsPath"},
+      {"dialsFilePath"},
+      {"dialsTreePath"},
+      {"dialsBranch"},
       {"dialsBinningDefinition"}
     });
     config.checkConfiguration();
@@ -112,24 +114,21 @@ void AdditiveResponse::prepare(ParametersManager &parameters_, const SampleSet &
     }
     SampleResponse response{};
     response.name = name;
-    if( config.hasField("binnedDialsPath") ){
-      const auto path = config.fetchValue<std::string>("binnedDialsPath");
-      const auto source = GenericToolbox::parseRootObjectPath(path);
-      const auto separator = source.objectPath.rfind(':');
-      LogThrowIf(not source.hasObjectPath or separator == std::string::npos or separator == 0
-                 or separator + 1 == source.objectPath.size(),
-                 "binnedDialsPath must use file.root:tree:branch syntax: " << path);
-      response.filePath = source.filePath;
-      response.treePath = source.objectPath.substr(0, separator);
-      response.graphBranch = source.objectPath.substr(separator + 1);
+    auto [filePath, treePath, branch] = RootUtils::parseBinnedDialsPath(config);
+    if( config.hasField("binnedDialsPath") or config.hasField("dialsFilePath")
+        or config.hasField("dialsTreePath") or config.hasField("dialsBranch") ){
+      LogThrowIf(filePath.empty() or treePath.empty() or branch.empty(),
+                 "Specify binnedDialsPath or dialsFilePath, dialsTreePath and dialsBranch for Additive RF sample " << name);
     }
     else{
-      response.filePath = _config_.fetchValue<std::string>("filePath", "");
-      LogThrowIf(response.filePath.empty(), "Missing Additive RF binnedDialsPath for " << name);
-      response.treePath = name;
-      response.graphBranch = "graph";
+      filePath = _config_.fetchValue<std::string>("filePath", "");
+      LogThrowIf(filePath.empty(), "Missing Additive RF binnedDialsPath for " << name);
+      treePath = name;
+      branch = "graph";
     }
-    response.filePath = GenericToolbox::expandEnvironmentVariables(response.filePath);
+    response.filePath = GenericToolbox::expandEnvironmentVariables(filePath);
+    response.treePath = std::move(treePath);
+    response.graphBranch = std::move(branch);
     if( config.hasField("dialsBinningDefinition") ){
       LogThrowIf(config.hasField("binning"), "Specify either binning or dialsBinningDefinition in " << name);
       response.treeBinning = config.fetchValue<ConfigReader>("dialsBinningDefinition");
