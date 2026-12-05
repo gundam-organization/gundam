@@ -2,10 +2,12 @@
 #include "DialCollection.h"
 #include "EventDialCache.h"
 #include "ParametersManager.h"
+#include "RootUtils.h"
 #include "SampleSet.h"
 
 #include "Logger.h"
 #include "GenericToolbox.Utils.h"
+#include "GenericToolbox.Root.h"
 
 #include <TFile.h>
 #include <TGraph.h>
@@ -16,6 +18,8 @@
 #include <algorithm>
 #include <cmath>
 #include <memory>
+#include <numeric>
+#include <optional>
 
 void AdditiveResponse::configureImpl(){
   _config_.clearFields();
@@ -28,8 +32,7 @@ void AdditiveResponse::configureImpl(){
     {"allowDialExtrapolation"}
   });
   _config_.checkConfiguration();
-  _filePath_ = _config_.fetchValue<std::string>("filePath");
-  LogThrowIf(_filePath_.empty(), "Additive RF filePath is empty");
+  _isEnabled_ = true;
 }
 
 void AdditiveResponse::prepare(ParametersManager &parameters_, const SampleSet &samples_){
@@ -51,7 +54,7 @@ void AdditiveResponse::prepare(ParametersManager &parameters_, const SampleSet &
 
   auto &samples = samples_.getSampleList();
   for( auto config: _config_.fetchValue<ConfigReader>("samples").loop() ) {
-    config.defineFields({{"name"}, {"axes"}, {"binning"}});
+    config.defineFields({{"name"}, {"axes"}, {"binning"}, {"binnedDialsPath"}, {"dialsBinningDefinition"}});
     config.checkConfiguration();
     const auto name = config.fetchValue<std::string>("name");
     auto found = std::find_if(samples.begin(), samples.end(),
@@ -65,7 +68,7 @@ void AdditiveResponse::prepare(ParametersManager &parameters_, const SampleSet &
                "Additive RF needs static reco bins in sample " << name);
     std::vector<std::pair<std::string, std::vector<double> > > axes;
     std::size_t count{1};
-    for( auto axis: config.fetchValue<ConfigReader>("axes").loop() ) {
+    for( auto axis: config.loop("axes") ) {
       axis.defineFields({{"name"}, {"edges"}});
       axis.checkConfiguration();
       auto edges = axis.fetchValue<std::vector<double> >("edges");
@@ -77,9 +80,11 @@ void AdditiveResponse::prepare(ParametersManager &parameters_, const SampleSet &
       axes.emplace_back(axis.fetchValue<std::string>("name"), std::move(edges));
     }
     const auto &bins = found->getHistogram().getBinContextList();
-    LogThrowIf(axes.empty() or count != bins.size(), "Additive RF reco bin count mismatch for " << name);
-    std::vector<int> recoBins(count, -1);
-    for( std::size_t i = 0 ; i < count ; ++i ) {
+    LogThrowIf(config.hasField("axes") and (axes.empty() or count != bins.size()),
+               "Additive RF reco bin count mismatch for " << name);
+    std::vector<int> recoBins(bins.size(), -1);
+    if( axes.empty() ){ std::iota(recoBins.begin(), recoBins.end(), 0); }
+    for( std::size_t i = 0 ; not axes.empty() and i < bins.size() ; ++i ) {
       std::size_t slot{0};
       const auto &bounds = bins[i].bin.getEdgesList();
       LogThrowIf(bounds.size() != axes.size(), "Additive RF reco bin dimension mismatch for " << name);
@@ -101,9 +106,31 @@ void AdditiveResponse::prepare(ParametersManager &parameters_, const SampleSet &
     }
     SampleResponse response{};
     response.name = name;
+    if( config.hasField("binnedDialsPath") ){
+      const auto path = config.fetchValue<std::string>("binnedDialsPath");
+      const auto source = GenericToolbox::parseRootObjectPath(path);
+      const auto separator = source.objectPath.rfind(':');
+      LogThrowIf(not source.hasObjectPath or separator == std::string::npos or separator == 0
+                 or separator + 1 == source.objectPath.size(),
+                 "binnedDialsPath must use file.root:tree:branch syntax: " << path);
+      response.filePath = source.filePath;
+      response.treePath = source.objectPath.substr(0, separator);
+      response.graphBranch = source.objectPath.substr(separator + 1);
+    }
+    else{
+      response.filePath = _config_.fetchValue<std::string>("filePath", "");
+      LogThrowIf(response.filePath.empty(), "Missing Additive RF binnedDialsPath for " << name);
+      response.treePath = name;
+      response.graphBranch = "graph";
+    }
+    response.filePath = GenericToolbox::expandEnvironmentVariables(response.filePath);
+    if( config.hasField("dialsBinningDefinition") ){
+      LogThrowIf(config.hasField("binning"), "Specify either binning or dialsBinningDefinition in " << name);
+      response.treeBinning = config.fetchValue<ConfigReader>("dialsBinningDefinition");
+    }
     response.index = found->getIndex();
     response.recoBins = std::move(recoBins);
-    response.responseBinsByRecoBin.resize(count);
+    response.responseBinsByRecoBin.resize(bins.size());
     if( config.hasField("binning") ) {
       response.binning.setName(name + " Additive RF");
       response.binning.configure(config.fetchValue<ConfigReader>("binning"));
@@ -134,13 +161,13 @@ void AdditiveResponse::initializeImpl(){
   // A unity response is a real migration edge, so preserve constant dials.
   factory.setIsCompositeNode(true);
   factory.configure(config);
-  std::unique_ptr<TFile> file(TFile::Open(_filePath_.c_str(), "READ"));
-  LogThrowIf(file == nullptr or file->IsZombie(), "Could not open Additive RF file: " << _filePath_);
   for( auto &sample: _samples_ ) {
-    auto *tree = file->Get<TTree>(sample.name.c_str());
-    LogThrowIf(tree == nullptr, "Missing Additive RF tree for " << sample.name);
-    const auto &bins = sample.binning.getBinList();
-    const auto metadataName = sample.name + "_responseBinning";
+    std::unique_ptr<TFile> file(TFile::Open(sample.filePath.c_str(), "READ"));
+    LogThrowIf(file == nullptr or file->IsZombie(), "Could not open Additive RF file: " << sample.filePath);
+    auto *tree = file->Get<TTree>(sample.treePath.c_str());
+    LogThrowIf(tree == nullptr, "Missing Additive RF tree " << sample.treePath << " in " << sample.filePath);
+    auto &bins = sample.binning.getBinList();
+    const auto metadataName = sample.treePath + "_responseBinning";
     const auto *metadata = file->Get<TObjString>(metadataName.c_str());
     if( not bins.empty() ) {
       LogThrowIf(metadata == nullptr, "Missing Additive RF binning metadata " << metadataName);
@@ -162,22 +189,39 @@ void AdditiveResponse::initializeImpl(){
       LogThrowIf(metadata != nullptr,
                  "Configure Additive RF binning in " << sample.name << " to match " << metadataName);
     }
+    RootUtils::TreeBinning treeBinning;
+    if( sample.treeBinning.has_value() ){ treeBinning.configure(*tree, *sample.treeBinning); }
     const auto responseBinCount = bins.empty() ? 1 : int(bins.size());
-    LogThrowIf(tree->GetBranch("responseBin") == nullptr, "Missing Additive RF responseBin branch in " << sample.name);
+    LogThrowIf(tree->GetBranch(sample.graphBranch.c_str()) == nullptr,
+               "Missing Additive RF graph branch " << sample.graphBranch << " in " << sample.treePath);
     TTreeReader reader(tree);
     TTreeReaderValue<int> parameter(reader, "parameter");
-    TTreeReaderValue<int> responseBin(reader, "responseBin");
+    std::optional<TTreeReaderValue<int>> responseBin;
+    if( treeBinning.empty() and tree->GetBranch("responseBin") != nullptr ){ responseBin.emplace(reader, "responseBin"); }
+    LogThrowIf(treeBinning.empty() and not bins.empty() and not responseBin.has_value(),
+               "Missing Additive RF responseBin branch in " << sample.treePath);
     TTreeReaderValue<int> origin(reader, "recoBinOrig");
     TTreeReaderValue<int> destination(reader, "recoBinAfter");
     TTreeReaderValue<double> nominal(reader, "nomOrig");
-    TTreeReaderValue<TGraph> graph(reader, "graph");
+    TTreeReaderValue<TGraph> graph(reader, sample.graphBranch.c_str());
+    std::map<RootUtils::TreeBinning::Bounds, int> responseBins;
+    RootUtils::TreeBinning::Bounds bounds;
     std::size_t count{0};
     while( reader.Next() ) {
-      LogThrowIf(*parameter < 0 or *parameter >= int(_parameters_.size()) or *responseBin < 0
-                 or *responseBin >= responseBinCount or *origin < 0 or *origin >= int(sample.recoBins.size())
+      LogThrowIf(*parameter < 0 or *parameter >= int(_parameters_.size())
+                 or *origin < 0 or *origin >= int(sample.recoBins.size())
                  or *destination < 0 or *destination >= int(sample.recoBins.size()) or not std::isfinite(*nominal),
                  "Invalid Additive RF row in " << sample.name);
+      int bin = responseBin.has_value() ? **responseBin : 0;
+      LogThrowIf(bin < 0 or bin >= responseBinCount, "Invalid Additive RF responseBin in " << sample.treePath);
       if( *nominal == 0. or not _parameters_[*parameter]->isEnabled() ) { continue; }
+      if( not treeBinning.empty() ){
+        treeBinning.loadEntry(reader.GetCurrentEntry());
+        treeBinning.readBounds(reader.GetCurrentEntry(), bounds);
+        const auto result = responseBins.try_emplace(bounds, int(bins.size()));
+        bin = result.first->second;
+        if( result.second ){ bins.push_back(treeBinning.makeBin(bin, bounds)); }
+      }
       LogThrowIf(graph->GetN() < 2, "Additive RF graph needs at least two knots");
       for( int index = 0 ; index < graph->GetN() ; ++index ) {
         const double x = graph->GetX()[index], y = graph->GetY()[index];
@@ -186,8 +230,8 @@ void AdditiveResponse::initializeImpl(){
       }
       const int sourceBin = sample.recoBins[*origin];
       const int targetBin = sample.recoBins[*destination];
-      auto source = sample.sources.try_emplace({sourceBin, *responseBin});
-      if( source.second ) { sample.responseBinsByRecoBin[sourceBin].push_back(*responseBin); }
+      auto source = sample.sources.try_emplace({sourceBin, bin});
+      if( source.second ) { sample.responseBinsByRecoBin[sourceBin].push_back(bin); }
       auto &curves = source.first->second.curves;
       LogThrowIf(std::any_of(curves.begin(), curves.end(), [&](const Curve& curve_){
                    return curve_.parameterIndex == *parameter and curve_.destination == targetBin;
@@ -199,6 +243,10 @@ void AdditiveResponse::initializeImpl(){
     }
     LogThrowIf(reader.GetEntryStatus() != TTreeReader::kEntryBeyondEnd,
                "Could not read Additive RF tree " << sample.name);
+    if( not treeBinning.empty() ){
+      sample.binning.checkBinning();
+      sample.binningVariables = sample.binning.buildVariableNameList();
+    }
     LogInfo << "Loaded " << count << " Additive RF curves for " << sample.name << std::endl;
   }
 }

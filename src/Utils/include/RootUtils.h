@@ -5,6 +5,7 @@
 #ifndef GUNDAM_ROOTUTILS_H
 #define GUNDAM_ROOTUTILS_H
 
+#include "Bin.h"
 #include "TDirectory.h"
 
 #include "GenericToolbox.String.h"
@@ -12,13 +13,36 @@
 
 #include <functional>
 #include <string>
+#include <utility>
+#include <vector>
 
 class TCanvas;
+class TLeaf;
+class TTree;
 
 namespace RootUtils{
 
   // Use the destination file name as the saved canvas window title.
   void writeCanvas(TDirectory* dir_, TCanvas* canvas_, const std::string& saveName_ = "", bool forceWriteFile_ = false);
+
+  class TreeBinning {
+  public:
+    using Bounds = std::vector<std::pair<double, double>>;
+
+    void configure(TTree& tree_, ConfigUtils::ConfigReader definition_);
+    void loadEntry(Long64_t entry_) const;
+    void readBounds(Long64_t entry_, Bounds& bounds_) const;
+    [[nodiscard]] Bin makeBin(int index_, const Bounds& bounds_) const;
+    [[nodiscard]] bool empty() const{ return _dimensions_.empty(); }
+
+  private:
+    struct Dimension {
+      std::string name;
+      TLeaf* minLeaf;
+      TLeaf* maxLeaf;
+    };
+    std::vector<Dimension> _dimensions_;
+  };
 
   class ObjectReader{
 

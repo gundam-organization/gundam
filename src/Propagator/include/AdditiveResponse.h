@@ -6,6 +6,7 @@
 
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <utility>
@@ -26,7 +27,7 @@ public:
   [[nodiscard]] const std::vector<std::string>& getBinningVariables(int sampleIndex_) const;
   [[nodiscard]] int findResponseBin(const Event& event_) const;
   [[nodiscard]] const auto& getParameterIndices() const{ return _parameterIndices_; }
-  [[nodiscard]] bool isEnabled() const{ return not _filePath_.empty(); }
+  [[nodiscard]] bool isEnabled() const{ return _isEnabled_; }
 
 protected:
   void configureImpl() override;
@@ -44,6 +45,10 @@ private:
   };
   struct SampleResponse {
     std::string name;
+    std::string filePath;
+    std::string treePath;
+    std::string graphBranch;
+    std::optional<ConfigUtils::ConfigReader> treeBinning;
     int index;
     std::vector<int> recoBins;
     BinSet binning;
@@ -65,7 +70,7 @@ private:
       const std::vector<DialInputBuffer>& inputs_) const;
   [[nodiscard]] const SampleResponse* findSample(int sampleIndex_) const;
 
-  std::string _filePath_;
+  bool _isEnabled_{false};
   std::vector<const Parameter*> _parameters_;
 
   std::set<std::pair<int, int>> _parameterIndices_;

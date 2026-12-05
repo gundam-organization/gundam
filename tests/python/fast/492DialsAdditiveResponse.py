@@ -48,10 +48,13 @@ def make_input(directory):
 
   TTree sample("sample", "sample");
   int parameter = 0, responseBin = 0, origin = 0, destination = 0;
+  double energyMin = 0., energyMax = 1.;
   double nominal = 2.;
   TGraph response;
   sample.Branch("parameter", &parameter, "parameter/I");
   sample.Branch("responseBin", &responseBin, "responseBin/I");
+  sample.Branch("energyMin", &energyMin, "energyMin/D");
+  sample.Branch("energyMax", &energyMax, "energyMax/D");
   sample.Branch("recoBinOrig", &origin, "recoBinOrig/I");
   sample.Branch("recoBinAfter", &destination, "recoBinAfter/I");
   sample.Branch("nomOrig", &nominal, "nomOrig/D");
@@ -84,6 +87,7 @@ def make_input(directory):
   nominal = 0.;
   fill(0., 10.);
   sample.Write();
+  sample.Write("treeResponses");
   TObjString(BINNING_JSON).Write("sample_responseBinning");
   file.Close();
   gSystem->Exit(0);
@@ -93,11 +97,17 @@ def make_input(directory):
     return path
 
 
-def make_config(path, inclusive=False):
+def make_config(path, inclusive=False, tree_binning=False):
     axes = [{"name": "reco", "edges": [0., 1., 2.]}]
     sample = "inclusive" if inclusive else "sample"
     response_sample = {"name": sample, "axes": axes}
-    if not inclusive:
+    if tree_binning:
+        response_sample = {"name": sample, "binnedDialsPath": f"{path}:treeResponses:graph",
+                           "dialsBinningDefinition": [
+                               {"name": "energy", "minValueBranch": "energyMin", "maxBranchValue": "energyMax"},
+                               {"name": "category", "valueBranch": "responseBin"},
+                           ]}
+    elif not inclusive:
         response_sample["binning"] = RESPONSE_BINNING
     parameters = [
         {"name": name, "priorValue": 0., "priorType": "Flat"} for name in ("p", "q")
@@ -118,16 +128,18 @@ def make_config(path, inclusive=False):
         }},
         "enablePca": False, "scaleParStepWithChi2Response": False,
         "generateSamplePlots": False, "generateOneSigmaPlots": False}
+    if tree_binning:
+        del config["likelihoodInterfaceConfig"]["propagatorConfig"]["additiveResponseConfig"]["filePath"]
     return config, parameters
 
 
-def test_response(path, inclusive=False):
-    config, parameters = make_config(path, inclusive)
+def test_response(path, inclusive=False, tree_binning=False):
+    config, parameters = make_config(path, inclusive, tree_binning)
     sample = "inclusive" if inclusive else "sample"
     config_path = path.with_name("config.json")
 
     result_path = path.with_name("fit.root")
-    points = [(1., 1.)] if inclusive else [(0., 0.), (1., 0.), (.5, .5), (1., 1.), (2., .5)]
+    points = [(1., 1.)] if inclusive or tree_binning else [(0., 0.), (1., 0.), (.5, .5), (1., 1.), (2., .5)]
     for p, q in points:
         parameters[0]["priorValue"] = p
         parameters[1]["priorValue"] = q
@@ -175,5 +187,6 @@ if __name__ == "__main__":
         path = make_input(Path(work))
         test_response(path)
         test_response(path, inclusive=True)
+        test_response(path, tree_binning=True)
         test_mismatched_metadata(path)
     print("SUCCESS: Additive RF propagation, composition, MC variance.")
