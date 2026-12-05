@@ -54,7 +54,13 @@ void AdditiveResponse::prepare(ParametersManager &parameters_, const SampleSet &
 
   auto &samples = samples_.getSampleList();
   for( auto config: _config_.fetchValue<ConfigReader>("samples").loop() ) {
-    config.defineFields({{"name"}, {"axes"}, {"binning"}, {"binnedDialsPath"}, {"dialsBinningDefinition"}});
+    config.defineFields({
+      {"name"},
+      {"axes"},
+      {"binning"},
+      {"binnedDialsPath"},
+      {"dialsBinningDefinition"}
+    });
     config.checkConfiguration();
     const auto name = config.fetchValue<std::string>("name");
     auto found = std::find_if(samples.begin(), samples.end(),
