@@ -18,6 +18,7 @@
 
 
 void Histogram::build(const ConfigReader& binningConfig_){
+  clearSnapshot();
 
   BinSet binning;
   binning.configure( binningConfig_ );
@@ -47,6 +48,17 @@ void Histogram::bindBinning(const std::vector<std::string>& variableNames_){
   auto bins = bindBinningVariables(getBinning(), variableNames_);
   _boundVariableNames_ = variableNames_;
   _boundBinning_ = std::move(bins);
+}
+void Histogram::copySnapshotFrom(const Histogram& source_){
+  binContentList = source_.binContentList;
+  _outsideBinContent_ = source_._outsideBinContent_;
+  for( auto& bin : binContextList ){
+    std::vector<Event*>().swap(bin.eventPtrList);
+    std::vector<EventContribution>().swap(bin.eventContributionList);
+  }
+  std::vector<EventContribution>().swap(_outsideContributionList_);
+  std::vector<ResponseWorker>().swap(_responseWorkers_);
+  _isSnapshot_ = true;
 }
 void Histogram::configureBinningResponse(const ConfigReader& config_){
   _binningResponse_.setConfig(config_);
@@ -319,6 +331,7 @@ void Histogram::updateBinEventList(std::vector<Event>& eventList_, int iThread_,
   }
 }
 void Histogram::refillHistogram(int iThread_){
+  if( _isSnapshot_ ){ return; }
 
   auto bounds = GenericToolbox::ParallelWorker::getThreadBoundIndices(
       iThread_, GundamGlobals::getNbCpuThreads(), getNbBins() + int(isBinningResponseEnabled())
