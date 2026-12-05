@@ -4,7 +4,6 @@
 #include "BinSet.h"
 #include "DialInputBuffer.h"
 
-#include <map>
 #include <memory>
 #include <optional>
 #include <set>
@@ -17,13 +16,14 @@ class Event;
 class Parameter;
 class ParametersManager;
 class SampleSet;
+namespace GenericToolbox{ class ParallelWorker; }
 
 class AdditiveResponse : public JsonBaseClass {
 public:
   void prepare(ParametersManager& parameters_, const SampleSet& samples_);
   void bind(const SampleSet& samples_);
   void clearBindings();
-  void apply(SampleSet& samples_);
+  void apply(SampleSet& samples_, GenericToolbox::ParallelWorker& threadPool_);
   [[nodiscard]] const std::vector<std::string>& getBinningVariables(int sampleIndex_) const;
   [[nodiscard]] int findResponseBin(const Event& event_) const;
   [[nodiscard]] const auto& getParameterIndices() const{ return _parameterIndices_; }
@@ -47,6 +47,8 @@ private:
     std::vector<int> parameterIndices;
     std::vector<std::pair<int, double>> coefficients;
   };
+  using SourceKey = std::pair<int, int>;
+
   struct SampleResponse {
     std::string name;
     std::string filePath;
@@ -57,10 +59,10 @@ private:
     std::vector<int> recoBins;
     BinSet binning;
     std::vector<std::string> binningVariables;
-    std::map<std::pair<int, int>, Source> sources;
+    std::vector<std::pair<SourceKey, Source>> sources;
     std::vector<std::vector<int>> responseBinsByRecoBin;
     std::vector<int> yieldIndexByEvent;
-    std::size_t boundSourceCount{0};
+    std::vector<std::size_t> boundSources;
   };
 
   struct EvaluationBuffer {
@@ -69,6 +71,7 @@ private:
     std::vector<double> uByDestination;
   };
   [[nodiscard]] std::vector<DialInputBuffer> makeInputs() const;
+  void updateChangedCoefficients(const std::vector<bool>& changed_, GenericToolbox::ParallelWorker& threadPool_);
   void updateCoefficients(Source& source_, int sInitial_,
       const std::vector<DialInputBuffer>& inputs_, const std::vector<bool>& changed_, EvaluationBuffer& buffer_) const;
   [[nodiscard]] const SampleResponse* findSample(int sampleIndex_) const;

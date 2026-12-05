@@ -88,6 +88,9 @@ def make_input(directory):
   fill(0., 10.);
   sample.Write();
   sample.Write("treeResponses");
+  nominal = 1.;
+  fill(1., .5);
+  sample.Write("parallelResponses");
   TObjString(BINNING_JSON).Write("sample_responseBinning");
   file.Close();
   gSystem->Exit(0);
@@ -179,6 +182,8 @@ def test_coefficient_cache(path):
     GUNDAM.setLightOutputMode(True)
     GUNDAM.setNumberOfThreads(2)
     config, _ = make_config(path, tree_binning=True)
+    response = config["likelihoodInterfaceConfig"]["propagatorConfig"]["additiveResponseConfig"]
+    response["samples"][0]["binnedDialsPath"] = f"{path}:parallelResponses:graph"
     engine = GUNDAM.FitterEngine()
     engine.configure(GUNDAM.ConfigUtils.ConfigReader(GUNDAM.JsonType(json.dumps(config))))
     likelihood = engine.getLikelihoodInterface()
@@ -194,10 +199,11 @@ def test_coefficient_cache(path):
         propagator.propagateParameters()
         off = .5 * shift / (1. - .5 * shift + 1e-4) + .25 / (.5 + 1e-4)
         fraction = .75 / (1. + off)
-        for bin_content, coefficient in zip(
-                histogram.getBinContentList(), [fraction, fraction * off], strict=True):
-            assert math.isclose(bin_content.sumWeights, 1. + 2. * normalization * coefficient, abs_tol=1e-12)
-            variance = 1. + 2. * (normalization * coefficient)**2
+        # A second source in bin 1 has a diagonal response to p only.
+        for bin_content, coefficient, background in zip(
+                histogram.getBinContentList(), [fraction, fraction * off], [1., 1. - .5 * shift], strict=True):
+            assert math.isclose(bin_content.sumWeights, background + 2. * normalization * coefficient, abs_tol=1e-12)
+            variance = background**2 + 2. * (normalization * coefficient)**2
             assert math.isclose(bin_content.sqrtSumSqWeights, math.sqrt(variance), abs_tol=1e-12)
 
 

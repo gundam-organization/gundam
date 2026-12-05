@@ -6,6 +6,7 @@
 
 #include "Logger.h"
 #include "GenericToolbox.Os.h"
+#include "GenericToolbox.Thread.h"
 
 #include <TFile.h>
 #include <TGraph.h>
@@ -15,6 +16,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <memory>
 #include <numeric>
 #include <optional>
@@ -209,6 +211,7 @@ void AdditiveResponse::initializeImpl(){
     TTreeReaderValue<double> nominal(reader, "nomOrig");
     TTreeReaderValue<TGraph> graph(reader, sample.graphBranch.c_str());
     std::map<RootUtils::TreeBinning::Bounds, int> responseBins;
+    std::map<SourceKey, Source> sources;
     RootUtils::TreeBinning::Bounds bounds;
     std::size_t count{0};
     while( reader.Next() ) {
@@ -234,7 +237,7 @@ void AdditiveResponse::initializeImpl(){
       }
       const int sourceBin = sample.recoBins[*origin];
       const int targetBin = sample.recoBins[*destination];
-      auto source = sample.sources.try_emplace({sourceBin, bin});
+      auto source = sources.try_emplace({sourceBin, bin});
       if( source.second ) { sample.responseBinsByRecoBin[sourceBin].push_back(bin); }
       auto &curves = source.first->second.curves;
       LogThrowIf(std::any_of(curves.begin(), curves.end(), [&](const Curve& curve_){
@@ -251,6 +254,9 @@ void AdditiveResponse::initializeImpl(){
       sample.binning.checkBinning();
       sample.binningVariables = sample.binning.buildVariableNameList();
     }
+    // Retain bin order for deterministic histogram updates and traverse groups contiguously.
+    sample.sources.reserve(sources.size());
+    for( auto &[key, source]: sources ){ sample.sources.emplace_back(key, std::move(source)); }
     LogInfo << "Loaded " << count << " Additive RF curves for " << sample.name << std::endl;
   }
 }
@@ -289,7 +295,7 @@ void AdditiveResponse::clearBindings(){
   _lastParameterValues_.clear();
   for( auto &response: _samples_ ){
     response.yieldIndexByEvent.clear();
-    response.boundSourceCount = 0;
+    response.boundSources.clear();
   }
 }
 
@@ -305,14 +311,21 @@ void AdditiveResponse::bind(const SampleSet &samples_){
     for( std::size_t i = 0 ; i < events.size() ; ++i ){
       const auto &indices = events[i].getIndices();
       if( indices.additiveResponseBin < 0 ){ continue; }
-      auto found = response.sources.find({indices.bin, indices.additiveResponseBin});
-      if( found == response.sources.end() ){ continue; }
+      const SourceKey key{indices.bin, indices.additiveResponseBin};
+      auto found = std::lower_bound(response.sources.begin(), response.sources.end(), key,
+                                    [](const auto &entry_, const SourceKey &key_){ return entry_.first < key_; });
+      if( found == response.sources.end() or found->first != key ){ continue; }
       auto &source = found->second;
-      if( source.yieldIndex < 0 ){ source.yieldIndex = int(response.boundSourceCount++); }
+      if( source.yieldIndex < 0 ){
+        source.yieldIndex = int(response.boundSources.size());
+        response.boundSources.push_back(found - response.sources.begin());
+      }
       response.yieldIndexByEvent[i] = source.yieldIndex;
     }
-    for( auto &[key, source]: response.sources ){
-      if( source.yieldIndex < 0 or not source.destinations.empty() ){ continue; }
+    std::sort(response.boundSources.begin(), response.boundSources.end());
+    for( auto index: response.boundSources ){
+      auto &[key, source] = response.sources[index];
+      if( not source.destinations.empty() ){ continue; }
       source.destinations.reserve(source.curves.size() + 1);
       source.destinations.push_back(key.first);
       for( const auto &curve: source.curves ){
@@ -379,33 +392,75 @@ void AdditiveResponse::updateCoefficients(Source &source_, int sInitial_,
   }
 }
 
-void AdditiveResponse::apply(SampleSet &samples_){
+void AdditiveResponse::updateChangedCoefficients(const std::vector<bool> &changed_,
+                                                 GenericToolbox::ParallelWorker &threadPool_){
+  struct CoefficientJob {
+    Source* source;
+    int sInitial;
+    std::size_t curveOffset;
+  };
+  std::vector<CoefficientJob> jobs;
+  std::size_t curveCount{0};
+  for( auto &response: _samples_ ){
+    for( auto index: response.boundSources ){
+      auto &[key, source] = response.sources[index];
+      if( not std::any_of(source.parameterIndices.begin(), source.parameterIndices.end(),
+                          [&](int p){ return changed_[p]; }) ){ continue; }
+      jobs.push_back({&source, key.first, curveCount});
+      curveCount += source.curves.size();
+    }
+  }
+  if( jobs.empty() ){ return; }
+
+  const auto inputs = makeInputs();
+  const int threads = threadPool_.getNbThreads();
+  auto update = [&](int thread_){
+    auto first = jobs.cbegin();
+    auto last = jobs.cend();
+    if( thread_ >= 0 ){
+      // The number of curves is a better estimate of work than the number of source groups.
+      const auto bounds = GenericToolbox::ParallelWorker::getThreadBoundIndices(thread_, threads, curveCount);
+      auto compareOffset = [](const CoefficientJob &job_, std::size_t offset_){ return job_.curveOffset < offset_; };
+      first = std::lower_bound(first, last, bounds.beginIndex, compareOffset);
+      last = std::lower_bound(first, last, bounds.endIndex, compareOffset);
+    }
+    EvaluationBuffer buffer;
+    for( auto job = first ; job != last ; ++job ){
+      auto &source = *job->source;
+      const auto requiredBins = std::size_t(source.destinations.back()) + 1;
+      if( buffer.uByDestination.size() < requiredBins ){ buffer.uByDestination.resize(requiredBins); }
+      updateCoefficients(source, job->sInitial, inputs, changed_, buffer);
+    }
+  };
+  if( threads == 1 or jobs.size() == 1 ){ update(-1); }
+  else{ threadPool_.runJob(update); }
+}
+
+void AdditiveResponse::apply(SampleSet &samples_, GenericToolbox::ParallelWorker &threadPool_){
   // Event weights can change independently of the migration parameters.
   const bool parametersChanged = not std::equal(
       _parameters_.begin(), _parameters_.end(), _lastParameterValues_.begin(), _lastParameterValues_.end(),
       [](const Parameter* parameter_, double value_){ return parameter_->getParameterValue() == value_; });
-  std::vector<bool> changed;
   if( parametersChanged ){
-    changed.resize(_parameters_.size());
+    std::vector<bool> changed(_parameters_.size());
     for( std::size_t p = 0 ; p < _parameters_.size() ; ++p ){
       changed[p] = _lastParameterValues_.empty() or _parameters_[p]->getParameterValue() != _lastParameterValues_[p];
     }
     _lastParameterValues_.clear();
+    updateChangedCoefficients(changed, threadPool_);
   }
-  const auto inputs = parametersChanged ? makeInputs() : std::vector<DialInputBuffer>{};
-  EvaluationBuffer buffer;
   struct WeightedYield {
     double W{0.};
     double varianceW{0.};
   };
   std::vector<WeightedYield> yields;
   for( auto &response: _samples_ ) {
-    if( response.boundSourceCount == 0 ){ continue; }
+    if( response.boundSources.empty() ){ continue; }
     auto &sample = samples_.getSampleList().at(response.index);
     auto &contents = sample.getHistogram().getBinContentList();
 
     // Read event weights in sample storage order, accumulating into compact source-group bins.
-    yields.assign(response.boundSourceCount, {});
+    yields.assign(response.boundSources.size(), {});
     const auto &events = sample.getEventList();
     LogThrowIf(events.size() != response.yieldIndexByEvent.size(),
                "Additive RF bindings no longer match the event list for " << response.name);
@@ -417,18 +472,13 @@ void AdditiveResponse::apply(SampleSet &samples_){
       yield.W += weight;
       yield.varianceW += weight * weight;
     }
-    if( parametersChanged ){ buffer.uByDestination.resize(contents.size()); }
     std::vector<double> variances(contents.size());
     for( std::size_t bin = 0 ; bin < contents.size() ; ++bin ) {
       variances[bin] = std::pow(contents[bin].sqrtSumSqWeights, 2);
     }
-    for( auto &[key, source]: response.sources ) {
-      if( source.yieldIndex < 0 ){ continue; }
+    for( auto index: response.boundSources ){
+      const auto &[key, source] = response.sources[index];
       const int sInitial = key.first;
-      if( parametersChanged and std::any_of(source.parameterIndices.begin(), source.parameterIndices.end(),
-                                           [&](int p){ return changed[p]; }) ){
-        updateCoefficients(source, sInitial, inputs, changed, buffer);
-      }
       const auto &[W, varianceW] = yields[source.yieldIndex];
       contents[sInitial].sumWeights -= W;
       variances[sInitial] -= varianceW;

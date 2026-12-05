@@ -66,6 +66,8 @@ $$
 
 where the sums run over source groups with loaded curves. Events outside these groups retain their original contribution. For the per-bin MC variance, GUNDAM subtracts the source group's $\sum_e w_e^2$ from the initial bin and adds $M_{s_i\to s_d,r}^2\sum_e w_e^2$ to each destination.
 
+When migration parameters change, GUNDAM updates independent source groups in parallel using the configured CPU threads. It reuses the coefficients when the migration parameters stay fixed. Event weights are summed in sample order and the histogram updates are applied in source-bin order.
+
 ### Example
 
 Suppose a source group of weight 5 starts in bin A. At the current parameter value the response to A is 0.7 and the response to B is 0.2. Then $Y=0.9$, $u_A=1$, and $u_B=0.2/(0.7+10^{-4})$. About 3.5 stays in A, 1 moves to B, and 0.5 is lost from acceptance. If a separate group of weight 2 in A has no loaded curves, the final bin contents are about 5.5 in A and 1 in B.

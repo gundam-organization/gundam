@@ -256,7 +256,7 @@ std::future<bool> Propagator::applyParameters(){
   this->refillHistograms();
   if( hasAdditiveResponse() ){
     auto timer{additiveResponseTimer.scopeTime()};
-    _additiveResponse_.apply(_sampleSet_);
+    _additiveResponse_.apply(_sampleSet_, _threadPool_);
   }
 
 #ifdef GUNDAM_USING_CACHE_MANAGER
