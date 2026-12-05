@@ -58,15 +58,12 @@ private:
   };
 
   struct Migration {
-    double scale{1.};
-    double normalization{1.};
-    std::map<int, double> relative;
-    std::vector<double> totals;
-    std::vector<double> diagonals;
-    std::vector<double> responses;
+    double Y{1.};
+    double sumU{1.};
+    std::map<int, double> u;
   };
   [[nodiscard]] std::vector<DialInputBuffer> makeInputs() const;
-  [[nodiscard]] Migration evaluate(const Source& source_, int origin_,
+  [[nodiscard]] Migration evaluate(const Source& source_, int sInitial_,
       const std::vector<DialInputBuffer>& inputs_) const;
   [[nodiscard]] const SampleResponse* findSample(int sampleIndex_) const;
 

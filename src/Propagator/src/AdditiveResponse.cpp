@@ -313,38 +313,41 @@ std::vector<DialInputBuffer> AdditiveResponse::makeInputs() const{
   return inputs;
 }
 
-AdditiveResponse::Migration AdditiveResponse::evaluate(const Source &source_, int origin_,
+AdditiveResponse::Migration AdditiveResponse::evaluate(const Source &source_, int sInitial_,
                                                        const std::vector<DialInputBuffer> &inputs_) const{
   Migration migration;
-  migration.totals.assign(_parameters_.size(), 0.);
-  migration.diagonals.assign(_parameters_.size(), 0.);
-  migration.responses.reserve(source_.curves.size());
+  // This source is b_{sInitial,r}. Each curve supplies R for one parameter p and destination.
+  std::vector<double> sumRByParameter(_parameters_.size(), 0.);
+  std::vector<double> diagonalRByParameter(_parameters_.size(), 0.);
+  std::vector<double> responses;
+  responses.reserve(source_.curves.size());
   std::vector<bool> active(_parameters_.size(), false);
   for( const auto &curve: source_.curves ) {
-    const int parameter = curve.parameterIndex;
-    const double value = curve.dial->evalResponse(inputs_[parameter]);
-    migration.responses.push_back(value);
-    active[parameter] = true;
-    migration.totals[parameter] += value;
-    if( curve.destination == origin_ ) { migration.diagonals[parameter] = std::max(0., value); }
+    const int p = curve.parameterIndex;
+    const double R = curve.dial->evalResponse(inputs_[p]);
+    responses.push_back(R);
+    active[p] = true;
+    sumRByParameter[p] += R;
+    if( curve.destination == sInitial_ ) { diagonalRByParameter[p] = std::max(0., R); }
   }
-  for( std::size_t i = 0 ; i < active.size() ; ++i ) {
-    if( active[i] ) { migration.scale *= std::max(0., migration.totals[i]); }
+  for( std::size_t p = 0 ; p < active.size() ; ++p ) {
+    if( active[p] ) { migration.Y *= std::max(0., sumRByParameter[p]); }
   }
 
-  migration.relative.emplace(origin_, 1.);
-  if( migration.scale <= 0. ) { return migration; }
+  migration.u.emplace(sInitial_, 1.);
+  if( migration.Y <= 0. ) { return migration; }
+  constexpr double epsilon{1e-4};
   for( std::size_t i = 0 ; i < source_.curves.size() ; ++i ) {
     const auto &curve = source_.curves[i];
-    if( curve.destination != origin_ ) {
-      migration.relative[curve.destination] +=
-          migration.responses[i] / (migration.diagonals[curve.parameterIndex] + 1e-4);
+    const int sDestination = curve.destination;
+    if( sDestination != sInitial_ ) {
+      migration.u[sDestination] += responses[i] / (diagonalRByParameter[curve.parameterIndex] + epsilon);
     }
   }
-  migration.normalization = 0.;
-  for( auto &destination: migration.relative ) {
-    destination.second = std::max(0., destination.second);
-    migration.normalization += destination.second;
+  migration.sumU = 0.;
+  for( auto &[sDestination, u]: migration.u ) {
+    u = std::max(0., u);
+    migration.sumU += u;
   }
   return migration;
 }
@@ -359,20 +362,20 @@ void AdditiveResponse::apply(SampleSet &samples_, const EventDialCache &cache_) 
     }
     for( const auto &[key, source]: response.sources ) {
       if( source.eventIndices.empty() ) { continue; }
-      const auto &[origin, responseBin] = key;
-      const auto migration = evaluate(source, origin, inputs);
-      double sum{0.}, variance{0.};
+      const int sInitial = key.first;
+      const auto migration = evaluate(source, sInitial, inputs);
+      double W{0.}, varianceW{0.};
       for( auto index: source.eventIndices ) {
         const double weight = cache_.getCache()[index].event->getEventWeight();
-        sum += weight;
-        variance += weight * weight;
+        W += weight;
+        varianceW += weight * weight;
       }
-      contents[origin].sumWeights -= sum;
-      variances[origin] -= variance;
-      for( const auto &destination: migration.relative ) {
-        const double coefficient = migration.scale * destination.second / migration.normalization;
-        contents[destination.first].sumWeights += coefficient * sum;
-        variances[destination.first] += coefficient * coefficient * variance;
+      contents[sInitial].sumWeights -= W;
+      variances[sInitial] -= varianceW;
+      for( const auto &[sDestination, u]: migration.u ) {
+        const double M = migration.Y * u / migration.sumU;
+        contents[sDestination].sumWeights += M * W;
+        variances[sDestination] += M * M * varianceW;
       }
     }
     for( std::size_t bin = 0 ; bin < contents.size() ; ++bin ) {

@@ -95,7 +95,7 @@ binning: "binning.txt"
 The selected curve branch must contain `TGraph` (including subclasses) or
 `TSpline3` objects. `dialType` still selects the interpolation method.
 
-Additive response samples in `additiveResponseConfig.samples` accept the same
+[Additive response samples](AdditiveResponse.md) in `additiveResponseConfig.samples` accept the same
 three source forms with a `TGraph` branch. With `dialsBinningDefinition`,
 additive rows with identical bounds share a response bin, allowing several
 parameter and migration curves in that bin. Existing configurations with
