@@ -97,6 +97,7 @@ void LikelihoodInterface::initializeImpl() {
   _datasetManager_.initialize();
 
   _dataPropagator_ = _modelPropagator_; // avoid tons of printouts
+  _dataPropagator_.disableAdditiveResponse();
 
   _modelPropagator_.initialize();
   _dataPropagator_.initialize();
@@ -402,7 +403,11 @@ void LikelihoodInterface::loadDataPropagator(){
     }
   }
 
-  if( isAsimov and _useBinnedAsimov_ and _dataType_ != DataType::Toy ){
+  const bool hasAdditiveResponse = _modelPropagator_.hasAdditiveResponse();
+  LogThrowIf(hasAdditiveResponse and _dataType_ == DataType::Toy,
+      "Toy data generation with Additive RF is unavailable");
+  if( isAsimov and (_useBinnedAsimov_ or hasAdditiveResponse) and _dataType_ != DataType::Toy ){
+    if( hasAdditiveResponse ){ _modelPropagator_.propagateParameters(); }
     LogThrowIf(_plotGenerator_.requiresDataEvents() and not GundamGlobals::isLightOutputMode(),
                "useBinnedAsimov requires disabling event-based data plots or using --light-mode.");
     LogInfo << "Taking a binned snapshot of the Asimov prediction..." << std::endl;
@@ -452,6 +457,7 @@ void LikelihoodInterface::loadDataPropagator(){
       dataDispenser->getParameters().isData = true;
 
       if( not dataDispenser->getParameters().evalModelAt.empty() ){
+        LogThrowIf(hasAdditiveResponse, "evalModelAt cannot copy Additive RF via data events");
         LogInfo << "Generating data histograms using model evaluated with a set of parameters" << std::endl;
 
         LogInfo << "Injecting parameters to the model..." << std::endl;

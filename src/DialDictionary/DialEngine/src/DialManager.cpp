@@ -45,7 +45,7 @@ void DialManager::configureImpl(){
   }
 
   // Parameters with no local dial may still be explicit inputs of another collection.
-  std::set<std::pair<int, int>> referencedParameters;
+  auto referencedParameters = _externallyPropagatedParameters_;
   for( auto& collection : _dialCollectionList_ ){
     if( not collection.isEnabled() ){ continue; }
     for( const auto& buffer : collection.getDialInputBufferList() ){
