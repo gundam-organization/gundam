@@ -30,7 +30,7 @@
 
 #include <TBranch.h>
 #include <TClass.h>
-#include <TLeaf.h>
+#include "RootUtils.h"
 
 #include <algorithm>
 #include <cmath>
@@ -1177,35 +1177,7 @@ bool DialCollection::initializeBinnedDials(const ConfigReader& dialsDefinition) 
   }
   // Keep bins and dials in source order.
 
-  // Get the filename for a file with the object array of dials (graphs)
-  // that will be applied based on the binning.
-  auto filePath = dialsDefinition.fetchValue<std::string>("dialsFilePath", "");
-  auto objPath = dialsDefinition.fetchValue<std::string>("dialsTreePath", "");
-  auto branchName = dialsDefinition.fetchValue<std::string>("dialsBranch", "");
-  LogThrowIf(dialsDefinition.hasField("dialsBranch") and branchName.empty(), "dialsBranch must not be empty");
-
-  // Merge redundant declarations only when they identify the same source.
-  auto mergePath = [](std::string& target_, const std::string& value_, const char* field_){
-    LogThrowIf(value_.empty(), "Empty " << field_ << " in binned dial path");
-    LogThrowIf(not target_.empty() and target_ != value_, "Conflicting " << field_ << " in binned dial definition");
-    target_ = value_;
-  };
-  const auto branchSeparator = objPath.rfind(':');
-  if( branchSeparator != std::string::npos ){
-    mergePath(branchName, objPath.substr(branchSeparator + 1), "dialsBranch");
-    objPath.resize(branchSeparator);
-    LogThrowIf(objPath.empty(), "Empty dialsTreePath in binned dial path");
-  }
-  if( dialsDefinition.hasField("binnedDialsPath") ){
-    const auto path = dialsDefinition.fetchValue<std::string>("binnedDialsPath");
-    const auto source = GenericToolbox::parseRootObjectPath(path);
-    const auto branchSeparator = source.objectPath.rfind(':');
-    LogThrowIf(not source.hasObjectPath or branchSeparator == std::string::npos,
-               "binnedDialsPath must use file.root:tree:branch syntax: " << path);
-    mergePath(filePath, source.filePath, "dialsFilePath");
-    mergePath(objPath, source.objectPath.substr(0, branchSeparator), "dialsTreePath");
-    mergePath(branchName, source.objectPath.substr(branchSeparator + 1), "dialsBranch");
-  }
+  auto [filePath, objPath, branchName] = RootUtils::parseBinnedDialsPath(dialsDefinition);
   LogThrowIf(not branchName.empty() and (objPath.empty() or dialsDefinition.hasField("dialsList")),
              "An explicit binned dial branch requires a tree and cannot be combined with dialsList");
   LogThrowIf(treeBinning and (objPath.empty() or dialsDefinition.hasField("dialsList")),
@@ -1296,54 +1268,10 @@ bool DialCollection::initializeBinnedDials(const ConfigReader& dialsDefinition) 
                                          : dialsTTree->SetBranchAddress(branchName.c_str(), &splinePtr);
     LogThrowIf(branchStatus < 0, "Could not bind binned dial branch " << branchName << " in " << objPath);
 
-    struct BinningDimension {
-      std::string name;
-      TLeaf* minLeaf{nullptr};
-      TLeaf* maxLeaf{nullptr};
-      bool isValue{false};
-    };
-    std::vector<BinningDimension> dimensions;
+    RootUtils::TreeBinning binning;
+    RootUtils::TreeBinning::Bounds bounds;
     if( treeBinning ){
-      auto definition = dialsDefinition.fetchValue<ConfigReader>("dialsBinningDefinition");
-      LogThrowIf(not definition.getConfig().is_array() or definition.getConfig().empty(),
-                 "dialsBinningDefinition must be a non-empty list");
-      auto getScalarLeaf = [&](const std::string& name_) -> TLeaf* {
-        auto* scalarBranch = dialsTTree->GetBranch(name_.c_str());
-        LogThrowIf(name_.empty() or scalarBranch == nullptr,
-                   "Could not find binning branch " << name_ << " in " << objPath);
-        LogThrowIf(scalarBranch->GetListOfLeaves()->GetEntries() != 1,
-                   "Binning branch " << name_ << " must contain one numeric scalar");
-        auto* leaf = static_cast<TLeaf*>(scalarBranch->GetListOfLeaves()->At(0));
-        const std::vector<std::string> numericTypes{
-            "Bool_t", "Char_t", "UChar_t", "Short_t", "UShort_t", "Int_t", "UInt_t",
-            "Long_t", "ULong_t", "Long64_t", "ULong64_t", "Float_t", "Double_t", "Float16_t", "Double32_t"};
-        LogThrowIf(leaf->GetLeafCount() != nullptr or leaf->GetLenStatic() != 1
-                   or leaf->InheritsFrom("TLeafC")
-                   or std::find(numericTypes.begin(), numericTypes.end(), leaf->GetTypeName()) == numericTypes.end(),
-                   "Binning branch " << name_ << " must contain one numeric scalar");
-        dialsTTree->SetBranchStatus(name_.c_str(), true);
-        return leaf;
-      };
-      for( auto entry : definition.loop() ){
-        entry.clearFields();
-        entry.defineFields({{"name"}, {"valueBranch"}, {"minValueBranch"}, {"maxBranchValue"}});
-        entry.checkConfiguration();
-        BinningDimension dimension;
-        entry.fillValue(dimension.name, "name");
-        LogThrowIf(dimension.name.empty(), "dialsBinningDefinition requires a non-empty name");
-        LogThrowIf(std::any_of(dimensions.begin(), dimensions.end(), [&](const BinningDimension& other_){
-          return other_.name == dimension.name;
-        }), "Duplicate binning variable " << dimension.name);
-        dimension.isValue = entry.hasField("valueBranch");
-        LogThrowIf(dimension.isValue ? (entry.hasField("minValueBranch") or entry.hasField("maxBranchValue"))
-                                     : (not entry.hasField("minValueBranch") or not entry.hasField("maxBranchValue")),
-                   "Binning variable " << dimension.name
-                   << " requires either valueBranch or both minValueBranch and maxBranchValue");
-        dimension.minLeaf = getScalarLeaf(entry.fetchValue<std::string>(dimension.isValue ? "valueBranch" : "minValueBranch"));
-        dimension.maxLeaf = dimension.isValue ? dimension.minLeaf
-                                             : getScalarLeaf(entry.fetchValue<std::string>("maxBranchValue"));
-        dimensions.emplace_back(dimension);
-      }
+      binning.configure(*dialsTTree, dialsDefinition.fetchValue<ConfigReader>("dialsBinningDefinition"));
     }
 
     const Long64_t nEntries = dialsTTree->GetEntries();
@@ -1358,17 +1286,8 @@ bool DialCollection::initializeBinnedDials(const ConfigReader& dialsDefinition) 
     for( Long64_t iEntry = 0 ; iEntry < nEntries ; ++iEntry ){
       LogThrowIf(dialsTTree->GetEntry(iEntry) <= 0, "Could not read binned dial entry " << iEntry);
       if( treeBinning ){
-        auto& bin = bins.emplace_back(int(iEntry));
-        bin.setIsZeroWideRangesTolerated(true);
-        for( const auto& dimension : dimensions ){
-          const double min = dimension.minLeaf->GetValue();
-          const double max = dimension.maxLeaf->GetValue();
-          LogThrowIf(dimension.isValue ? not std::isfinite(min)
-                                      : (std::isnan(min) or std::isnan(max) or min >= max),
-                     "Invalid bin bounds for " << dimension.name << " at tree entry " << iEntry
-                     << ": [" << min << ", " << max << "]");
-          bin.addBinEdge(dimension.name, min, max);
-        }
+        binning.readBounds(iEntry, bounds);
+        bins.emplace_back(binning.makeBin(int(iEntry), bounds));
       }
 
       const TObject* initializer = graphBranch ? static_cast<TObject*>(graphPtr) : static_cast<TObject*>(splinePtr);

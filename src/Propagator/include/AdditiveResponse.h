@@ -1,37 +1,42 @@
 #ifndef GUNDAM_ADDITIVE_RESPONSE_H
 #define GUNDAM_ADDITIVE_RESPONSE_H
 
-#include "ConfigUtils.h"
+#include "BinSet.h"
 #include "DialInputBuffer.h"
 
-#include <array>
-#include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 class DialBase;
+class Event;
 class EventDialCache;
 struct ParameterGradient;
 class Parameter;
 class ParametersManager;
 class SampleSet;
+namespace GenericToolbox{ class ParallelWorker; }
 
 class AdditiveResponse : public JsonBaseClass {
 public:
-  void prepare(ParametersManager& parameters_, SampleSet& samples_);
-  void bind(const SampleSet& samples_, const EventDialCache& cache_);
-  void removeStorageRequest(SampleSet& samples_) const;
+  void prepare(ParametersManager& parameters_, const SampleSet& samples_);
+  void bind(const SampleSet& samples_);
+  void clearBindings();
+  void apply(SampleSet& samples_, GenericToolbox::ParallelWorker& threadPool_);
   struct BinGradient {
     double sumWeights{0.};
     double varianceTwice{0.};
   };
-  void apply(SampleSet& samples_, const EventDialCache& cache_) const;
-  void evalGradient(const EventDialCache& cache_, const std::vector<std::vector<BinGradient>>& binGradients_,
+  void evalGradient(const SampleSet& samples_, const EventDialCache& cache_,
+      const std::vector<std::vector<BinGradient>>& binGradients_,
       std::vector<double>& eventScales_, ParameterGradient& gradient_) const;
+  [[nodiscard]] const std::vector<std::string>& getBinningVariables(int sampleIndex_) const;
+  [[nodiscard]] int findResponseBin(const Event& event_) const;
   [[nodiscard]] const auto& getParameterIndices() const{ return _parameterIndices_; }
-  [[nodiscard]] bool isEnabled() const{ return not _filePath_.empty(); }
+  [[nodiscard]] bool isEnabled() const{ return _isEnabled_; }
 
 protected:
   void configureImpl() override;
@@ -42,35 +47,50 @@ private:
     int parameterIndex;
     int destination;
     std::shared_ptr<const DialBase> dial;
+    double response{0.};
   };
   struct Source {
     std::vector<Curve> curves;
-    std::vector<std::size_t> eventIndices;
+    int yieldIndex{-1};
+    std::vector<int> destinations;
+    std::vector<int> parameterIndices;
+    std::vector<std::pair<int, double>> coefficients;
   };
+  using SourceKey = std::pair<int, int>;
+
   struct SampleResponse {
     std::string name;
+    std::string filePath;
+    std::string treePath;
+    std::string graphBranch;
+    std::optional<ConfigUtils::ConfigReader> treeBinning;
     int index;
     std::vector<int> recoBins;
-    std::map<std::array<int, 4>, Source> sources;
+    BinSet binning;
+    std::vector<std::string> binningVariables;
+    std::vector<std::pair<SourceKey, Source>> sources;
+    std::vector<std::vector<int>> responseBinsByRecoBin;
+    std::vector<int> yieldIndexByEvent;
+    std::vector<std::size_t> boundSources;
   };
 
-  struct Migration {
-    double scale{1.};
-    double normalization{1.};
-    std::map<int, double> relative;
-    std::vector<double> totals;
-    std::vector<double> diagonals;
-    std::vector<double> responses;
+  struct EvaluationBuffer {
+    double Y{1.};
+    double sumU{1.};
+    std::vector<double> sumRByParameter;
+    std::vector<double> diagonalRByParameter;
+    std::vector<double> uByDestination;
   };
   [[nodiscard]] std::vector<DialInputBuffer> makeInputs() const;
-  [[nodiscard]] Migration evaluate(const Source& source_, int origin_,
-      const std::vector<DialInputBuffer>& inputs_) const;
+  void updateChangedCoefficients(const std::vector<bool>& changed_, GenericToolbox::ParallelWorker& threadPool_);
+  void updateCoefficients(Source& source_, int sInitial_,
+      const std::vector<DialInputBuffer>& inputs_, const std::vector<bool>& changed_, EvaluationBuffer& buffer_) const;
+  void evaluateMigration(const Source& source_, int sInitial_, EvaluationBuffer& buffer_) const;
+  [[nodiscard]] const SampleResponse* findSample(int sampleIndex_) const;
 
-  std::string _filePath_;
-  std::vector<std::string> _variableNames_;
-  std::vector<std::string> _storageRequests_;
-  std::vector<double> _trueEdges_;
+  bool _isEnabled_{false};
   std::vector<const Parameter*> _parameters_;
+  std::vector<double> _lastParameterValues_;
 
   std::set<std::pair<int, int>> _parameterIndices_;
   std::vector<SampleResponse> _samples_;

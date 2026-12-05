@@ -30,6 +30,7 @@ std::vector<std::pair<std::string, std::string>> Propagator::getMonitorColumns()
 #endif
   columns.emplace_back("Re-weight", reweightTimer.toString());
   columns.emplace_back("histograms fill", refillHistogramTimer.toString());
+  if( hasAdditiveResponse() ){ columns.emplace_back("additive response", additiveResponseTimer.toString()); }
   return columns;
 }
 
@@ -204,6 +205,8 @@ void Propagator::throwStatErrors(){
 void Propagator::clearContent(){
   _eventVariableResponseCache_.invalidate();
 
+  _additiveResponse_.clearBindings();
+
   // clearing events in MC containers
   _sampleSet_.clearEventLists();
 
@@ -222,14 +225,13 @@ void Propagator::clearContent(){
 
 }
 void Propagator::disableAdditiveResponse(){
-  _additiveResponse_.removeStorageRequest(_sampleSet_);
   _additiveResponse_ = AdditiveResponse();
 }
 void Propagator::buildDialCache(){
   _eventVariableResponseCache_.invalidate();
   _eventDialCache_.shrinkIndexedCache();
   _eventDialCache_.buildReferenceCache(_sampleSet_, _dialManager_.getDialCollectionList());
-  if( hasAdditiveResponse() ){ _additiveResponse_.bind(_sampleSet_, _eventDialCache_); }
+  if( hasAdditiveResponse() ){ _additiveResponse_.bind(_sampleSet_); }
   _dialManager_.invalidateInputBuffers();
   _eventVariableResponseCache_.build(_dialManager_.getDialCollectionList());
 }
@@ -264,7 +266,10 @@ std::future<bool> Propagator::applyParameters(){
   // done.
   this->reweightEvents(false);
   this->refillHistograms();
-  if( hasAdditiveResponse() ){ _additiveResponse_.apply(_sampleSet_, _eventDialCache_); }
+  if( hasAdditiveResponse() ){
+    auto timer{additiveResponseTimer.scopeTime()};
+    _additiveResponse_.apply(_sampleSet_, _threadPool_);
+  }
 
 #ifdef GUNDAM_USING_CACHE_MANAGER
   if (cacheManager.valid() and Cache::Manager::IsForceCpuCalculation()) {

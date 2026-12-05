@@ -367,7 +367,7 @@ void LikelihoodInterface::evalStatLikelihoodGradient(ParameterGradient& gradient
     eventScales[i] = eventGradientScale;
   }
   if( _modelPropagator_.hasAdditiveResponse() ){
-    _modelPropagator_.getAdditiveResponse().evalGradient(cache, binGradientScaleList, eventScales, gradient_);
+    _modelPropagator_.getAdditiveResponse().evalGradient(_modelPropagator_.getSampleSet(), cache, binGradientScaleList, eventScales, gradient_);
   }
   cache.evalEventWeightGradients(gradient_, eventScales, _modelPropagator_.getThreadPool());
 }
