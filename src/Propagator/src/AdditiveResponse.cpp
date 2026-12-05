@@ -1,6 +1,7 @@
 #include "AdditiveResponse.h"
 #include "DialCollection.h"
 #include "EventDialCache.h"
+#include "ParameterGradient.h"
 #include "ParametersManager.h"
 #include "SampleSet.h"
 
@@ -275,6 +276,72 @@ void AdditiveResponse::apply(SampleSet& samples_, const EventDialCache& cache_) 
     }
     for( std::size_t bin = 0; bin < contents.size(); ++bin ){
       contents[bin].sqrtSumSqWeights = std::sqrt(std::max(0., variances[bin]));
+    }
+  }
+}
+
+void AdditiveResponse::evalGradient(const EventDialCache& cache_,
+    const std::vector<std::vector<BinGradient>>& binGradients_,
+    std::vector<double>& eventScales_, ParameterGradient& gradient_) const{
+  const auto inputs = makeInputs();
+  for( const auto& response : _samples_ ){
+    const auto& binGradients = binGradients_.at(response.index);
+    if( binGradients.empty() ){ continue; }
+    for( const auto& entry : response.sources ){
+      const auto& source = entry.second;
+      if( source.eventIndices.empty() ){ continue; }
+      const int origin = entry.first[3];
+      const auto migration = evaluate(source, origin, inputs);
+      double sum{0.}, variance{0.};
+      for( auto index : source.eventIndices ){
+        const double weight = cache_.getCache()[index].event->getEventWeight();
+        sum += weight;
+        variance += weight * weight;
+      }
+      double weightScale{0.}, varianceScale{0.}, scaleGradient{0.};
+      std::map<int, double> coefficientGradients;
+      for( const auto& destination : migration.relative ){
+        const double probability = destination.second / migration.normalization;
+        const double coefficient = migration.scale * probability;
+        const auto& bin = binGradients[destination.first];
+        weightScale += bin.sumWeights * coefficient;
+        varianceScale += bin.varianceTwice * coefficient * coefficient;
+        const double derivative = bin.sumWeights * sum + bin.varianceTwice * coefficient * variance;
+        coefficientGradients.emplace(destination.first, derivative);
+        scaleGradient += probability * derivative;
+      }
+      // Replace the identity-bin derivatives for events redistributed by this source.
+      for( auto index : source.eventIndices ){
+        eventScales_[index] = weightScale + varianceScale * cache_.getCache()[index].event->getEventWeight();
+      }
+      // At the clipping boundaries use the derivative of the inactive branch.
+      if( migration.scale <= 0. ){ continue; }
+      std::vector<double> diagonalGradients(_parameters_.size(), 0.);
+      std::vector<double> responseGradients(source.curves.size(), 0.);
+      for( std::size_t i = 0; i < source.curves.size(); ++i ){
+        const auto& curve = source.curves[i];
+        const int parameter = curve.parameterIndex;
+        if( gradient_.values.count(_parameters_[parameter]) == 0 ){ continue; }
+        responseGradients[i] = scaleGradient * migration.scale / migration.totals[parameter];
+        if( curve.destination == origin or migration.relative.at(curve.destination) <= 0. ){ continue; }
+        const double relativeGradient = migration.scale / migration.normalization
+            * (coefficientGradients.at(curve.destination) - scaleGradient);
+        const double denominator = migration.diagonals[parameter] + 1e-4;
+        responseGradients[i] += relativeGradient / denominator;
+        diagonalGradients[parameter] -= relativeGradient * migration.responses[i] / (denominator * denominator);
+      }
+      for( std::size_t i = 0; i < source.curves.size(); ++i ){
+        const auto& curve = source.curves[i];
+        const int parameter = curve.parameterIndex;
+        if( gradient_.values.count(_parameters_[parameter]) == 0 ){ continue; }
+        double derivative = responseGradients[i];
+        if( curve.destination == origin and migration.diagonals[parameter] > 0. ){
+          derivative += diagonalGradients[parameter];
+        }
+        LogThrowIf(not curve.dial->hasAnalyticGradient(),
+            "Analytic gradient is unavailable for Additive RF dial " << curve.dial->getDialTypeName());
+        gradient_.addValue(_parameters_[parameter], derivative * curve.dial->evalGradient(inputs[parameter], 0));
+      }
     }
   }
 }

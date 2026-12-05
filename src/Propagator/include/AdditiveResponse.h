@@ -13,6 +13,7 @@
 
 class DialBase;
 class EventDialCache;
+struct ParameterGradient;
 class Parameter;
 class ParametersManager;
 class SampleSet;
@@ -22,7 +23,13 @@ public:
   void prepare(ParametersManager& parameters_, SampleSet& samples_);
   void bind(const SampleSet& samples_, const EventDialCache& cache_);
   void removeStorageRequest(SampleSet& samples_) const;
+  struct BinGradient {
+    double sumWeights{0.};
+    double varianceTwice{0.};
+  };
   void apply(SampleSet& samples_, const EventDialCache& cache_) const;
+  void evalGradient(const EventDialCache& cache_, const std::vector<std::vector<BinGradient>>& binGradients_,
+      std::vector<double>& eventScales_, ParameterGradient& gradient_) const;
   [[nodiscard]] const auto& getParameterIndices() const{ return _parameterIndices_; }
   [[nodiscard]] bool isEnabled() const{ return not _filePath_.empty(); }
 

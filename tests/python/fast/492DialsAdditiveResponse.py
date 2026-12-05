@@ -133,8 +133,51 @@ def test_response(path):
             assert math.isclose(error, math.sqrt(1. + 8. * coefficient**2), abs_tol=1e-12)
 
 
+def test_gradient(path, dial_type):
+    import GUNDAM
+
+    config, _ = make_config(path)
+    options = config["likelihoodInterfaceConfig"]
+    options["jointProbabilityConfig"] = {"type": "BarlowBeestonLiteGaussian"}
+    if dial_type is not None:
+        options["propagatorConfig"]["additiveResponseConfig"]["dialType"] = dial_type
+
+    builder = GUNDAM.ConfigUtils.ConfigBuilder()
+    builder.setConfigFromYamlString(json.dumps(config))
+    engine = GUNDAM.FitterEngine()
+    engine.setConfig(GUNDAM.ConfigUtils.ConfigReader(builder.getConfig()))
+    engine.configure()
+    likelihood = engine.getLikelihoodInterface()
+    likelihood.setForceAsimovData(True)
+    engine.initialize()
+    parameters = likelihood.getModelPropagator().getParametersManager().getParameterSetsList()[0].getParameterList()
+
+    for values in ((.33, .57, 1.4), (1.2, .43, .8)):
+        for parameter, value in zip(parameters, values, strict=True):
+            parameter.setParameterValue(value)
+        gradient = GUNDAM.ParameterGradient()
+        for parameter in parameters:
+            gradient.resetValue(parameter)
+        likelihood.evalGradient(gradient)
+        for parameter, value in zip(parameters, values, strict=True):
+            step = 1e-5
+            parameter.setParameterValue(value + step)
+            likelihood.propagateAndEvalLikelihood()
+            high = likelihood.getLastLikelihood()
+            parameter.setParameterValue(value - step)
+            likelihood.propagateAndEvalLikelihood()
+            low = likelihood.getLastLikelihood()
+            parameter.setParameterValue(value)
+
+            numeric = (high - low) / (2 * step)
+            analytic = gradient.getValue(parameter)
+            assert math.isclose(analytic, numeric, rel_tol=1e-5, abs_tol=1e-6), (dial_type, analytic, numeric)
+
+
 if __name__ == "__main__":
     with TemporaryDirectory() as work:
         path = make_input(Path(work))
         test_response(path)
-    print("SUCCESS: Additive RF propagation, composition, MC variance.")
+        test_gradient(path, None)
+        test_gradient(path, "Graph")
+    print("SUCCESS: Additive RF propagation, composition, MC variance and analytic gradients.")
