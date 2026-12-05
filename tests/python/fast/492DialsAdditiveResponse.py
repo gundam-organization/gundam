@@ -13,39 +13,45 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "helpers"))
 from CalcXsec import executable
 
 
+RESPONSE_BINNING = {"binningDefinition": [
+    {"name": "energy", "edges": [0., 1.]},
+    {"name": "category", "values": [0, 1]},
+]}
+
+
 def make_input(directory):
     path = directory / "input.root"
     macro = directory / "makeInput.C"
     macro.write_text(r'''
 #include <TFile.h>
 #include <TGraph.h>
+#include <TObjString.h>
 #include <TTree.h>
 #include <TSystem.h>
 {
   TFile file(OUTPUT, "RECREATE");
   TTree events("events", "events");
-  int channel = 1, category = 0;
+  int category = 0;
   double energy = 0.5, reco = 0.5;
-  events.Branch("channel", &channel, "channel/I");
   events.Branch("category", &category, "category/I");
   events.Branch("energy", &energy, "energy/D");
   events.Branch("reco", &reco, "reco/D");
   events.Fill();
   events.Fill();
   category = 1;
+  energy = 1.;
   events.Fill();
+  energy = .5;
   reco = 1.5;
   events.Fill();
   events.Write();
 
   TTree sample("sample", "sample");
-  int parameter = 0, trueBin = 0, origin = 0, destination = 0;
+  int parameter = 0, responseBin = 0, origin = 0, destination = 0;
   double nominal = 2.;
   TGraph response;
   sample.Branch("parameter", &parameter, "parameter/I");
-  sample.Branch("channel", &channel, "channel/I");
-  sample.Branch("category", &category, "category/I");
-  sample.Branch("trueBin", &trueBin, "trueBin/I");
+  sample.Branch("responseBin", &responseBin, "responseBin/I");
   sample.Branch("recoBinOrig", &origin, "recoBinOrig/I");
   sample.Branch("recoBinAfter", &destination, "recoBinAfter/I");
   sample.Branch("nomOrig", &nominal, "nomOrig/D");
@@ -57,7 +63,6 @@ def make_input(directory):
     response.SetPoint(3, 1., shiftedResponse);
     sample.Fill();
   };
-  category = 0;
   fill(1., .5);
   destination = 1;
   fill(0., .5);
@@ -66,22 +71,34 @@ def make_input(directory):
   fill(1., .5);
   destination = 1;
   fill(0., .25);
+  auto* inclusive = sample.CloneTree();
+  inclusive->SetName("inclusive");
+  inclusive->Write();
 
+  // The event with energy on the upper edge must not use this curve.
+  responseBin = 1;
+  parameter = 0;
+  fill(0., .25);
   // The reader ignores absolute rows from nominally empty calibration bins.
-  category = 1;
+  origin = 1;
   nominal = 0.;
   fill(0., 10.);
   sample.Write();
+  TObjString(BINNING_JSON).Write("sample_responseBinning");
   file.Close();
   gSystem->Exit(0);
 }
-'''.replace("OUTPUT", json.dumps(str(path))))
+'''.replace("OUTPUT", json.dumps(str(path))).replace("BINNING_JSON", json.dumps(json.dumps(RESPONSE_BINNING))))
     subprocess.run(["root", "-n", "-l", "-b", "-q", str(macro)], check=True)
     return path
 
 
-def make_config(path):
+def make_config(path, inclusive=False):
     axes = [{"name": "reco", "edges": [0., 1., 2.]}]
+    sample = "inclusive" if inclusive else "sample"
+    response_sample = {"name": sample, "axes": axes}
+    if not inclusive:
+        response_sample["binning"] = RESPONSE_BINNING
     parameters = [
         {"name": name, "priorValue": 0., "priorType": "Flat"} for name in ("p", "q")
     ]
@@ -90,15 +107,13 @@ def make_config(path):
     config = {"likelihoodInterfaceConfig": {
         "datasetManagerConfig": {"datasetList": [{"name": "input", "model": {"tree": "events", "filePathList": [str(path)]}}]},
         "propagatorConfig": {
-            "sampleSetConfig": {"sampleList": [{"name": "sample", "binning": {"binningDefinition": axes}}]},
+            "sampleSetConfig": {"sampleList": [{"name": sample, "binning": {"binningDefinition": axes}}]},
             "parametersManagerConfig": {"parameterSetList": [{"name": "test", "isEnabled": True, "nominalStepSize": .1,
                                                              "parameterDefinitions": parameters}]},
             "additiveResponseConfig": {
                 "filePath": str(path),
-                "eventVariables": ["channel", "category", "energy"],
-                "trueEnergyEdges": [0., 1.],
                 "parameters": [{"name": name, "parameterSet": "test"} for name in ("p", "q")],
-                "samples": [{"name": "sample", "axes": axes}],
+                "samples": [response_sample],
             },
         }},
         "enablePca": False, "scaleParStepWithChi2Response": False,
@@ -106,12 +121,14 @@ def make_config(path):
     return config, parameters
 
 
-def test_response(path):
-    config, parameters = make_config(path)
+def test_response(path, inclusive=False):
+    config, parameters = make_config(path, inclusive)
+    sample = "inclusive" if inclusive else "sample"
     config_path = path.with_name("config.json")
 
     result_path = path.with_name("fit.root")
-    for p, q in [(0., 0.), (1., 0.), (.5, .5), (1., 1.), (2., .5)]:
+    points = [(1., 1.)] if inclusive else [(0., 0.), (1., 0.), (.5, .5), (1., 1.), (2., .5)]
+    for p, q in points:
         parameters[0]["priorValue"] = p
         parameters[1]["priorValue"] = q
         parameters[2]["priorValue"] = 2.
@@ -121,20 +138,42 @@ def test_response(path):
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         assert result.returncode == 0, result.stdout
         with uproot.open(result_path) as root_file:
-            model = root_file["FitterEngine/preFit/model/sample/histogram"]
-            data = root_file["FitterEngine/preFit/data/sample/histogram"]
+            model = root_file[f"FitterEngine/preFit/model/{sample}/histogram"]
+            data = root_file[f"FitterEngine/preFit/data/{sample}/histogram"]
             contents, errors = model.values(), model.errors()
             assert (contents == data.values()).all()
+            tree = root_file[f"FitterEngine/preFit/model/{sample}/events_TTree"]
+            if "Leaves" in tree:
+                assert "energy" not in tree["Leaves"].array(library="np").dtype.names
         p = min(p, 1.)
         off = .5 * p / (1. - .5 * p + 1e-4) + .25 * q / (1. - .5 * q + 1e-4)
         fraction = (1. - .25 * q) / (1. + off)
-        for content, error, coefficient in zip(contents, errors, [fraction, fraction * off], strict=True):
-            assert math.isclose(content, 1. + 4. * coefficient, abs_tol=1e-12)
-            assert math.isclose(error, math.sqrt(1. + 8. * coefficient**2), abs_tol=1e-12)
+        unaffected = [0., 1.] if inclusive else [1., 1.]
+        source_yield, source_variance = (5., 9.) if inclusive else (4., 8.)
+        for content, error, coefficient, background in zip(
+                contents, errors, [fraction, fraction * off], unaffected, strict=True):
+            assert math.isclose(content, background + source_yield * coefficient, abs_tol=1e-12)
+            assert math.isclose(error, math.sqrt(background + source_variance * coefficient**2), abs_tol=1e-12)
+
+
+def test_mismatched_metadata(path):
+    config, _ = make_config(path)
+    response = config["likelihoodInterfaceConfig"]["propagatorConfig"]["additiveResponseConfig"]
+    response["samples"][0]["binning"] = {"binningDefinition": [
+        {"name": "energy", "edges": [0., 1.]}, {"name": "category", "values": [1, 0]},
+    ]}
+    config_path = path.with_name("mismatch.json")
+    config_path.write_text(json.dumps({"fitterEngineConfig": config}))
+    result = subprocess.run([executable("gundamFitter"), "-c", str(config_path),
+                             "-o", str(path.with_name("mismatch.root")), "-a", "-d"],
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    assert result.returncode != 0 and "binning metadata mismatch" in result.stdout, result.stdout
 
 
 if __name__ == "__main__":
     with TemporaryDirectory() as work:
         path = make_input(Path(work))
         test_response(path)
+        test_response(path, inclusive=True)
+        test_mismatched_metadata(path)
     print("SUCCESS: Additive RF propagation, composition, MC variance.")

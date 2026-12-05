@@ -1,17 +1,18 @@
 #ifndef GUNDAM_ADDITIVE_RESPONSE_H
 #define GUNDAM_ADDITIVE_RESPONSE_H
 
-#include "ConfigUtils.h"
+#include "BinSet.h"
 #include "DialInputBuffer.h"
 
-#include <array>
 #include <map>
 #include <memory>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 class DialBase;
+class Event;
 class EventDialCache;
 class Parameter;
 class ParametersManager;
@@ -19,10 +20,11 @@ class SampleSet;
 
 class AdditiveResponse : public JsonBaseClass {
 public:
-  void prepare(ParametersManager& parameters_, SampleSet& samples_);
+  void prepare(ParametersManager& parameters_, const SampleSet& samples_);
   void bind(const SampleSet& samples_, const EventDialCache& cache_);
-  void removeStorageRequest(SampleSet& samples_) const;
   void apply(SampleSet& samples_, const EventDialCache& cache_) const;
+  [[nodiscard]] const std::vector<std::string>& getBinningVariables(int sampleIndex_) const;
+  [[nodiscard]] int findResponseBin(const Event& event_) const;
   [[nodiscard]] const auto& getParameterIndices() const{ return _parameterIndices_; }
   [[nodiscard]] bool isEnabled() const{ return not _filePath_.empty(); }
 
@@ -44,7 +46,10 @@ private:
     std::string name;
     int index;
     std::vector<int> recoBins;
-    std::map<std::array<int, 4>, Source> sources;
+    BinSet binning;
+    std::vector<std::string> binningVariables;
+    std::map<std::pair<int, int>, Source> sources;
+    std::vector<std::vector<int>> responseBinsByRecoBin;
   };
 
   struct Migration {
@@ -58,11 +63,9 @@ private:
   [[nodiscard]] std::vector<DialInputBuffer> makeInputs() const;
   [[nodiscard]] Migration evaluate(const Source& source_, int origin_,
       const std::vector<DialInputBuffer>& inputs_) const;
+  [[nodiscard]] const SampleResponse* findSample(int sampleIndex_) const;
 
   std::string _filePath_;
-  std::vector<std::string> _variableNames_;
-  std::vector<std::string> _storageRequests_;
-  std::vector<double> _trueEdges_;
   std::vector<const Parameter*> _parameters_;
 
   std::set<std::pair<int, int>> _parameterIndices_;

@@ -210,7 +210,6 @@ void Propagator::clearContent(){
 
 }
 void Propagator::disableAdditiveResponse(){
-  _additiveResponse_.removeStorageRequest(_sampleSet_);
   _additiveResponse_ = AdditiveResponse();
 }
 void Propagator::buildDialCache(){

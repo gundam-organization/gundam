@@ -49,6 +49,7 @@ public:
   [[nodiscard]] auto isDebugPrintLoadedEvents() const { return _debugPrintLoadedEvents_; }
   [[nodiscard]] auto getDebugPrintLoadedEventsNbPerSample() const { return _debugPrintLoadedEventsNbPerSample_; }
   [[nodiscard]] bool hasAdditiveResponse() const{ return _additiveResponse_.isEnabled(); }
+  [[nodiscard]] const AdditiveResponse& getAdditiveResponse() const{ return _additiveResponse_; }
   [[nodiscard]] auto& getSampleSet() const { return _sampleSet_; }
   [[nodiscard]] auto& getDialManager() const { return _dialManager_; }
   [[nodiscard]] auto& getEventDialCache() const { return _eventDialCache_; }
