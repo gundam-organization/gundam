@@ -173,6 +173,34 @@ def test_response(path, inclusive=False, tree_binning=False, split_path=False):
             assert math.isclose(error, math.sqrt(background + source_variance * coefficient**2), abs_tol=1e-12)
 
 
+def test_coefficient_cache(path):
+    import GUNDAM
+
+    GUNDAM.setLightOutputMode(True)
+    GUNDAM.setNumberOfThreads(2)
+    config, _ = make_config(path, tree_binning=True)
+    engine = GUNDAM.FitterEngine()
+    engine.configure(GUNDAM.ConfigUtils.ConfigReader(GUNDAM.JsonType(json.dumps(config))))
+    likelihood = engine.getLikelihoodInterface()
+    likelihood.setDataType(GUNDAM.LikelihoodInterface.DataType.Asimov)
+    engine.initialize()
+    propagator = likelihood.getModelPropagator()
+    p, q, norm = propagator.getParametersManager().getParameterSetsList()[0].getParameterList()
+    histogram = propagator.getSampleSet().getSampleList()[0].getHistogram()
+    for shift, normalization in [(1., 2.), (1., 3.), (.5, 3.), (1., 2.)]:
+        p.setParameterValue(shift)
+        q.setParameterValue(1.)
+        norm.setParameterValue(normalization)
+        propagator.propagateParameters()
+        off = .5 * shift / (1. - .5 * shift + 1e-4) + .25 / (.5 + 1e-4)
+        fraction = .75 / (1. + off)
+        for bin_content, coefficient in zip(
+                histogram.getBinContentList(), [fraction, fraction * off], strict=True):
+            assert math.isclose(bin_content.sumWeights, 1. + 2. * normalization * coefficient, abs_tol=1e-12)
+            variance = 1. + 2. * (normalization * coefficient)**2
+            assert math.isclose(bin_content.sqrtSumSqWeights, math.sqrt(variance), abs_tol=1e-12)
+
+
 def test_mismatched_metadata(path):
     config, _ = make_config(path)
     response = config["likelihoodInterfaceConfig"]["propagatorConfig"]["additiveResponseConfig"]
@@ -195,4 +223,5 @@ if __name__ == "__main__":
         test_response(path, tree_binning=True)
         test_response(path, tree_binning=True, split_path=True)
         test_mismatched_metadata(path)
+        test_coefficient_cache(path)
     print("SUCCESS: Additive RF propagation, composition, MC variance.")

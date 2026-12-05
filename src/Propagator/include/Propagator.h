@@ -119,6 +119,7 @@ public:
   // public members
   GenericToolbox::Time::AveragedTimer<10> reweightTimer;
   GenericToolbox::Time::AveragedTimer<10> refillHistogramTimer;
+  GenericToolbox::Time::AveragedTimer<10> additiveResponseTimer;
 
 protected:
   void initializeThreads();

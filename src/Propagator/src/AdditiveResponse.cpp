@@ -1,6 +1,5 @@
 #include "AdditiveResponse.h"
 #include "DialCollection.h"
-#include "EventDialCache.h"
 #include "ParametersManager.h"
 #include "RootUtils.h"
 #include "SampleSet.h"
@@ -286,22 +285,48 @@ int AdditiveResponse::findResponseBin(const Event &event_) const{
   return -1;
 }
 
-void AdditiveResponse::bind(const SampleSet &samples_, const EventDialCache &cache_){
-  for( auto &response: _samples_ ) {
+void AdditiveResponse::clearBindings(){
+  _lastParameterValues_.clear();
+  for( auto &response: _samples_ ){
+    response.yieldIndexByEvent.clear();
+    response.boundSourceCount = 0;
+  }
+}
+
+void AdditiveResponse::bind(const SampleSet &samples_){
+  clearBindings();
+  for( auto &response: _samples_ ){
     const auto &sample = samples_.getSampleList().at(response.index);
     LogThrowIf(sample.isUseDynamicBinning(),
                "Additive RF cannot be combined with variable responses in " << response.name);
-    for( auto &entry: response.sources ) { entry.second.eventIndices.clear(); }
-  }
-  for( std::size_t index = 0 ; index < cache_.getCache().size() ; ++index ) {
-    const auto *event = cache_.getCache()[index].event;
-    if( event == nullptr or event->getIndices().additiveResponseBin < 0 ) { continue; }
-    const auto &indices = event->getIndices();
-    auto response = std::find_if(_samples_.begin(), _samples_.end(),
-                                 [&](const SampleResponse &sample_){ return sample_.index == indices.sample; });
-    if( response == _samples_.end() ) { continue; }
-    auto source = response->sources.find({indices.bin, indices.additiveResponseBin});
-    if( source != response->sources.end() ) { source->second.eventIndices.push_back(index); }
+    for( auto &[key, source]: response.sources ){ source.yieldIndex = -1; }
+    const auto &events = sample.getEventList();
+    response.yieldIndexByEvent.assign(events.size(), -1);
+    for( std::size_t i = 0 ; i < events.size() ; ++i ){
+      const auto &indices = events[i].getIndices();
+      if( indices.additiveResponseBin < 0 ){ continue; }
+      auto found = response.sources.find({indices.bin, indices.additiveResponseBin});
+      if( found == response.sources.end() ){ continue; }
+      auto &source = found->second;
+      if( source.yieldIndex < 0 ){ source.yieldIndex = int(response.boundSourceCount++); }
+      response.yieldIndexByEvent[i] = source.yieldIndex;
+    }
+    for( auto &[key, source]: response.sources ){
+      if( source.yieldIndex < 0 or not source.destinations.empty() ){ continue; }
+      source.destinations.reserve(source.curves.size() + 1);
+      source.destinations.push_back(key.first);
+      for( const auto &curve: source.curves ){
+        source.destinations.push_back(curve.destination);
+        auto position = std::lower_bound(source.parameterIndices.begin(), source.parameterIndices.end(),
+                                         curve.parameterIndex);
+        if( position == source.parameterIndices.end() or *position != curve.parameterIndex ){
+          source.parameterIndices.insert(position, curve.parameterIndex);
+        }
+      }
+      std::sort(source.destinations.begin(), source.destinations.end());
+      source.destinations.erase(std::unique(source.destinations.begin(), source.destinations.end()),
+                                source.destinations.end());
+    }
   }
 }
 
@@ -313,67 +338,101 @@ std::vector<DialInputBuffer> AdditiveResponse::makeInputs() const{
   return inputs;
 }
 
-AdditiveResponse::Migration AdditiveResponse::evaluate(const Source &source_, int sInitial_,
-                                                       const std::vector<DialInputBuffer> &inputs_) const{
-  Migration migration;
+void AdditiveResponse::updateCoefficients(Source &source_, int sInitial_,
+                                          const std::vector<DialInputBuffer> &inputs_,
+                                          const std::vector<bool> &changed_, EvaluationBuffer &buffer_) const{
   // This source is b_{sInitial,r}. Each curve supplies R for one parameter p and destination.
-  std::vector<double> sumRByParameter(_parameters_.size(), 0.);
-  std::vector<double> diagonalRByParameter(_parameters_.size(), 0.);
-  std::vector<double> responses;
-  responses.reserve(source_.curves.size());
-  std::vector<bool> active(_parameters_.size(), false);
-  for( const auto &curve: source_.curves ) {
+  buffer_.sumRByParameter.assign(inputs_.size(), 0.);
+  buffer_.diagonalRByParameter.assign(inputs_.size(), 0.);
+  for( auto &curve: source_.curves ){
     const int p = curve.parameterIndex;
-    const double R = curve.dial->evalResponse(inputs_[p]);
-    responses.push_back(R);
-    active[p] = true;
-    sumRByParameter[p] += R;
-    if( curve.destination == sInitial_ ) { diagonalRByParameter[p] = std::max(0., R); }
+    if( changed_[p] ){ curve.response = curve.dial->evalResponse(inputs_[p]); }
+    const double R = curve.response;
+    buffer_.sumRByParameter[p] += R;
+    if( curve.destination == sInitial_ ){ buffer_.diagonalRByParameter[p] = std::max(0., R); }
   }
-  for( std::size_t p = 0 ; p < active.size() ; ++p ) {
-    if( active[p] ) { migration.Y *= std::max(0., sumRByParameter[p]); }
-  }
+  double Y{1.};
+  for( int p: source_.parameterIndices ){ Y *= std::max(0., buffer_.sumRByParameter[p]); }
 
-  migration.u.emplace(sInitial_, 1.);
-  if( migration.Y <= 0. ) { return migration; }
+  source_.coefficients.clear();
+  if( Y <= 0. ){
+    source_.coefficients.emplace_back(sInitial_, Y);
+    return;
+  }
+  auto &u = buffer_.uByDestination;
+  for( int sDestination: source_.destinations ){ u[sDestination] = 0.; }
+  u[sInitial_] = 1.;
   constexpr double epsilon{1e-4};
-  for( std::size_t i = 0 ; i < source_.curves.size() ; ++i ) {
-    const auto &curve = source_.curves[i];
-    const int sDestination = curve.destination;
-    if( sDestination != sInitial_ ) {
-      migration.u[sDestination] += responses[i] / (diagonalRByParameter[curve.parameterIndex] + epsilon);
+  for( const auto &curve: source_.curves ){
+    if( curve.destination != sInitial_ ){
+      u[curve.destination] += curve.response / (buffer_.diagonalRByParameter[curve.parameterIndex] + epsilon);
     }
   }
-  migration.sumU = 0.;
-  for( auto &[sDestination, u]: migration.u ) {
-    u = std::max(0., u);
-    migration.sumU += u;
+  double sumU{0.};
+  for( int sDestination: source_.destinations ){
+    u[sDestination] = std::max(0., u[sDestination]);
+    sumU += u[sDestination];
   }
-  return migration;
+  source_.coefficients.reserve(source_.destinations.size());
+  for( int sDestination: source_.destinations ){
+    source_.coefficients.emplace_back(sDestination, Y * u[sDestination] / sumU);
+  }
 }
 
-void AdditiveResponse::apply(SampleSet &samples_, const EventDialCache &cache_) const{
-  const auto inputs = makeInputs();
-  for( const auto &response: _samples_ ) {
-    auto &contents = samples_.getSampleList().at(response.index).getHistogram().getBinContentList();
+void AdditiveResponse::apply(SampleSet &samples_){
+  // Event weights can change independently of the migration parameters.
+  const bool parametersChanged = not std::equal(
+      _parameters_.begin(), _parameters_.end(), _lastParameterValues_.begin(), _lastParameterValues_.end(),
+      [](const Parameter* parameter_, double value_){ return parameter_->getParameterValue() == value_; });
+  std::vector<bool> changed;
+  if( parametersChanged ){
+    changed.resize(_parameters_.size());
+    for( std::size_t p = 0 ; p < _parameters_.size() ; ++p ){
+      changed[p] = _lastParameterValues_.empty() or _parameters_[p]->getParameterValue() != _lastParameterValues_[p];
+    }
+    _lastParameterValues_.clear();
+  }
+  const auto inputs = parametersChanged ? makeInputs() : std::vector<DialInputBuffer>{};
+  EvaluationBuffer buffer;
+  struct WeightedYield {
+    double W{0.};
+    double varianceW{0.};
+  };
+  std::vector<WeightedYield> yields;
+  for( auto &response: _samples_ ) {
+    if( response.boundSourceCount == 0 ){ continue; }
+    auto &sample = samples_.getSampleList().at(response.index);
+    auto &contents = sample.getHistogram().getBinContentList();
+
+    // Read event weights in sample storage order, accumulating into compact source-group bins.
+    yields.assign(response.boundSourceCount, {});
+    const auto &events = sample.getEventList();
+    LogThrowIf(events.size() != response.yieldIndexByEvent.size(),
+               "Additive RF bindings no longer match the event list for " << response.name);
+    for( std::size_t i = 0 ; i < events.size() ; ++i ){
+      const int yieldIndex = response.yieldIndexByEvent[i];
+      if( yieldIndex < 0 ){ continue; }
+      const double weight = events[i].getEventWeight();
+      auto &yield = yields[yieldIndex];
+      yield.W += weight;
+      yield.varianceW += weight * weight;
+    }
+    if( parametersChanged ){ buffer.uByDestination.resize(contents.size()); }
     std::vector<double> variances(contents.size());
     for( std::size_t bin = 0 ; bin < contents.size() ; ++bin ) {
       variances[bin] = std::pow(contents[bin].sqrtSumSqWeights, 2);
     }
-    for( const auto &[key, source]: response.sources ) {
-      if( source.eventIndices.empty() ) { continue; }
+    for( auto &[key, source]: response.sources ) {
+      if( source.yieldIndex < 0 ){ continue; }
       const int sInitial = key.first;
-      const auto migration = evaluate(source, sInitial, inputs);
-      double W{0.}, varianceW{0.};
-      for( auto index: source.eventIndices ) {
-        const double weight = cache_.getCache()[index].event->getEventWeight();
-        W += weight;
-        varianceW += weight * weight;
+      if( parametersChanged and std::any_of(source.parameterIndices.begin(), source.parameterIndices.end(),
+                                           [&](int p){ return changed[p]; }) ){
+        updateCoefficients(source, sInitial, inputs, changed, buffer);
       }
+      const auto &[W, varianceW] = yields[source.yieldIndex];
       contents[sInitial].sumWeights -= W;
       variances[sInitial] -= varianceW;
-      for( const auto &[sDestination, u]: migration.u ) {
-        const double M = migration.Y * u / migration.sumU;
+      for( const auto &[sDestination, M]: source.coefficients ) {
         contents[sDestination].sumWeights += M * W;
         variances[sDestination] += M * M * varianceW;
       }
@@ -381,5 +440,10 @@ void AdditiveResponse::apply(SampleSet &samples_, const EventDialCache &cache_) 
     for( std::size_t bin = 0 ; bin < contents.size() ; ++bin ) {
       contents[bin].sqrtSumSqWeights = std::sqrt(std::max(0., variances[bin]));
     }
+  }
+  if( parametersChanged ){
+    _lastParameterValues_.resize(_parameters_.size());
+    std::transform(_parameters_.begin(), _parameters_.end(), _lastParameterValues_.begin(),
+                   [](const Parameter* parameter_){ return parameter_->getParameterValue(); });
   }
 }

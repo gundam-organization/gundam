@@ -14,7 +14,6 @@
 
 class DialBase;
 class Event;
-class EventDialCache;
 class Parameter;
 class ParametersManager;
 class SampleSet;
@@ -22,8 +21,9 @@ class SampleSet;
 class AdditiveResponse : public JsonBaseClass {
 public:
   void prepare(ParametersManager& parameters_, const SampleSet& samples_);
-  void bind(const SampleSet& samples_, const EventDialCache& cache_);
-  void apply(SampleSet& samples_, const EventDialCache& cache_) const;
+  void bind(const SampleSet& samples_);
+  void clearBindings();
+  void apply(SampleSet& samples_);
   [[nodiscard]] const std::vector<std::string>& getBinningVariables(int sampleIndex_) const;
   [[nodiscard]] int findResponseBin(const Event& event_) const;
   [[nodiscard]] const auto& getParameterIndices() const{ return _parameterIndices_; }
@@ -38,10 +38,14 @@ private:
     int parameterIndex;
     int destination;
     std::shared_ptr<const DialBase> dial;
+    double response{0.};
   };
   struct Source {
     std::vector<Curve> curves;
-    std::vector<std::size_t> eventIndices;
+    int yieldIndex{-1};
+    std::vector<int> destinations;
+    std::vector<int> parameterIndices;
+    std::vector<std::pair<int, double>> coefficients;
   };
   struct SampleResponse {
     std::string name;
@@ -55,20 +59,23 @@ private:
     std::vector<std::string> binningVariables;
     std::map<std::pair<int, int>, Source> sources;
     std::vector<std::vector<int>> responseBinsByRecoBin;
+    std::vector<int> yieldIndexByEvent;
+    std::size_t boundSourceCount{0};
   };
 
-  struct Migration {
-    double Y{1.};
-    double sumU{1.};
-    std::map<int, double> u;
+  struct EvaluationBuffer {
+    std::vector<double> sumRByParameter;
+    std::vector<double> diagonalRByParameter;
+    std::vector<double> uByDestination;
   };
   [[nodiscard]] std::vector<DialInputBuffer> makeInputs() const;
-  [[nodiscard]] Migration evaluate(const Source& source_, int sInitial_,
-      const std::vector<DialInputBuffer>& inputs_) const;
+  void updateCoefficients(Source& source_, int sInitial_,
+      const std::vector<DialInputBuffer>& inputs_, const std::vector<bool>& changed_, EvaluationBuffer& buffer_) const;
   [[nodiscard]] const SampleResponse* findSample(int sampleIndex_) const;
 
   bool _isEnabled_{false};
   std::vector<const Parameter*> _parameters_;
+  std::vector<double> _lastParameterValues_;
 
   std::set<std::pair<int, int>> _parameterIndices_;
   std::vector<SampleResponse> _samples_;
