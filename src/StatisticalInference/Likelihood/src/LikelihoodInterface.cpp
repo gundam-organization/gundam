@@ -110,6 +110,7 @@ void LikelihoodInterface::initializeImpl() {
   _datasetManager_.initialize();
 
   _dataPropagator_ = _modelPropagator_; // avoid tons of printouts
+  _dataPropagator_.disableAdditiveResponse();
 
   _modelPropagator_.initialize();
   _dataPropagator_.initialize();
@@ -291,12 +292,7 @@ double LikelihoodInterface::evalStatLikelihood(std::future<bool>& propagation) c
   return _buffer_.statLikelihood;
 }
 void LikelihoodInterface::evalStatLikelihoodGradient(ParameterGradient& gradient_) {
-  struct BinGradientScale{
-    double sumWeights{0};
-    double sqrtSumSqWeightsOverError{0};
-  };
-
-  std::vector<std::vector<BinGradientScale>> binGradientScaleList(
+  std::vector<std::vector<AdditiveResponse::BinGradient>> binGradientScaleList(
       _modelPropagator_.getSampleSet().getSampleList().size()
   );
 
@@ -318,7 +314,7 @@ void LikelihoodInterface::evalStatLikelihoodGradient(ParameterGradient& gradient
                  "Non-finite likelihood bin gradient in bin " << iBin);
       gradientScale.sumWeights = derivatives.prediction;
       if( binContent.sqrtSumSqWeights > 0 ){
-        gradientScale.sqrtSumSqWeightsOverError =
+        gradientScale.varianceTwice =
             derivatives.uncertainty
             / binContent.sqrtSumSqWeights;
       }
@@ -343,7 +339,7 @@ void LikelihoodInterface::evalStatLikelihoodGradient(ParameterGradient& gradient
         const auto& fraction = binning.response.binFractions[row];
         if( fraction.binIndex < 0 or fraction.binIndex >= int(binGradientScaleList[sampleIndex].size()) ){ continue; }
         const auto& binScale = binGradientScaleList[sampleIndex][fraction.binIndex];
-        const double scale = binScale.sumWeights + binScale.sqrtSumSqWeightsOverError * weight * fraction.fraction;
+        const double scale = binScale.sumWeights + binScale.varianceTwice * weight * fraction.fraction;
         eventScales[i] += scale * fraction.fraction;
         for( size_t column = 0; column < observableScales.size(); ++column ){
           observableScales[column] += scale * weight * binning.fractionGradients[row][column];
@@ -363,11 +359,14 @@ void LikelihoodInterface::evalStatLikelihoodGradient(ParameterGradient& gradient
     const auto& gradientScale = binGradientScaleList[sampleIndex][binIndex];
     const double eventGradientScale{
         gradientScale.sumWeights
-        + gradientScale.sqrtSumSqWeightsOverError * cacheEntry.event->getEventWeight()
+        + gradientScale.varianceTwice * cacheEntry.event->getEventWeight()
     };
     if( eventGradientScale == 0 ){ continue; }
 
     eventScales[i] = eventGradientScale;
+  }
+  if( _modelPropagator_.hasAdditiveResponse() ){
+    _modelPropagator_.getAdditiveResponse().evalGradient(cache, binGradientScaleList, eventScales, gradient_);
   }
   cache.evalEventWeightGradients(gradient_, eventScales, _modelPropagator_.getThreadPool());
 }
@@ -647,7 +646,11 @@ void LikelihoodInterface::loadDataPropagator(){
     }
   }
 
-  if( isAsimov and _useBinnedAsimov_ and _dataType_ != DataType::Toy ){
+  const bool hasAdditiveResponse = _modelPropagator_.hasAdditiveResponse();
+  LogThrowIf(hasAdditiveResponse and _dataType_ == DataType::Toy,
+      "Toy data generation with Additive RF is unavailable");
+  if( isAsimov and (_useBinnedAsimov_ or hasAdditiveResponse) and _dataType_ != DataType::Toy ){
+    if( hasAdditiveResponse ){ _modelPropagator_.propagateParameters(); }
     LogThrowIf(_plotGenerator_.requiresDataEvents() and not GundamGlobals::isLightOutputMode(),
                "useBinnedAsimov requires disabling event-based data plots or using --light-mode.");
     LogInfo << "Taking a binned snapshot of the Asimov prediction..." << std::endl;
@@ -697,6 +700,7 @@ void LikelihoodInterface::loadDataPropagator(){
       dataDispenser->getParameters().isData = true;
 
       if( not dataDispenser->getParameters().evalModelAt.empty() ){
+        LogThrowIf(hasAdditiveResponse, "evalModelAt cannot copy Additive RF via data events");
         LogInfo << "Generating data histograms using model evaluated with a set of parameters" << std::endl;
 
         LogInfo << "Injecting parameters to the model..." << std::endl;
