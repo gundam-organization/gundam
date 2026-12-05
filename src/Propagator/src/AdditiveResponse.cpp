@@ -454,6 +454,7 @@ void AdditiveResponse::apply(SampleSet &samples_, GenericToolbox::ParallelWorker
     double varianceW{0.};
   };
   std::vector<WeightedYield> yields;
+  std::vector<double> variances;
   for( auto &response: _samples_ ) {
     if( response.boundSources.empty() ){ continue; }
     auto &sample = samples_.getSampleList().at(response.index);
@@ -461,27 +462,30 @@ void AdditiveResponse::apply(SampleSet &samples_, GenericToolbox::ParallelWorker
 
     // Read event weights in sample storage order, accumulating into compact source-group bins.
     yields.assign(response.boundSources.size(), {});
+    variances.assign(contents.size(), 0.);
+    for( auto &content: contents ){ content.sumWeights = 0.; }
     const auto &events = sample.getEventList();
     LogThrowIf(events.size() != response.yieldIndexByEvent.size(),
                "Additive RF bindings no longer match the event list for " << response.name);
     for( std::size_t i = 0 ; i < events.size() ; ++i ){
       const int yieldIndex = response.yieldIndexByEvent[i];
-      if( yieldIndex < 0 ){ continue; }
       const double weight = events[i].getEventWeight();
+      if( yieldIndex < 0 ){
+        // Accumulate unmigrated events directly to preserve small incoming yields.
+        const int bin = events[i].getIndices().bin;
+        if( bin >= 0 ){
+          contents[bin].sumWeights += weight;
+          variances[bin] += weight * weight;
+        }
+        continue;
+      }
       auto &yield = yields[yieldIndex];
       yield.W += weight;
       yield.varianceW += weight * weight;
     }
-    std::vector<double> variances(contents.size());
-    for( std::size_t bin = 0 ; bin < contents.size() ; ++bin ) {
-      variances[bin] = std::pow(contents[bin].sqrtSumSqWeights, 2);
-    }
     for( auto index: response.boundSources ){
-      const auto &[key, source] = response.sources[index];
-      const int sInitial = key.first;
+      const auto &source = response.sources[index].second;
       const auto &[W, varianceW] = yields[source.yieldIndex];
-      contents[sInitial].sumWeights -= W;
-      variances[sInitial] -= varianceW;
       for( const auto &[sDestination, M]: source.coefficients ) {
         contents[sDestination].sumWeights += M * W;
         variances[sDestination] += M * M * varianceW;
