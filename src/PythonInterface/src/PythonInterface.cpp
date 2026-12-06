@@ -104,6 +104,11 @@ PYBIND11_MODULE(GUNDAM, module) {
     Cache::Manager::SetIsEnabled(false);
 #endif
   }, "Disable the legacy accelerator cache before initializing the fitter.");
+  module.def("enableLegacyCacheManager", []{
+#ifdef GUNDAM_USING_CACHE_MANAGER
+    Cache::Manager::SetIsEnabled(true);
+#endif
+  }, "Enable the legacy accelerator cache (on the GPU when built with CUDA) before initializing the fitter.");
   module.def("setLightOutputMode", &GundamGlobals::setLightOutputMode, "Reduce the amount of outputs in the root files");
   module.def("setIsDebug", &GundamGlobals::setIsDebug, "Enables debug printouts");
   module.def("setRuntimeWorkingDirectory", &setRuntimeWorkingDirectory,
