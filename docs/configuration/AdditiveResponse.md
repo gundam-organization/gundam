@@ -66,7 +66,9 @@ $$
 
 where the sums run over source groups with loaded curves. Events outside these groups retain their original contribution. For the per-bin MC variance, GUNDAM sums the squared weights of unaffected events and adds $M_{s_i\to s_d,r}^2\sum_e w_e^2$ to each destination.
 
-When migration parameters change, GUNDAM updates independent source groups in parallel using the configured CPU threads. It reuses the coefficients when the migration parameters stay fixed. Event weights are summed in sample order and the histogram updates are applied in source-bin order.
+The standard propagator updates independent source groups in parallel when migration parameters change. It reuses the coefficients when the migration parameters stay fixed.
+
+The CPU backend (`--backend CPU`) uses the same curves and migration coefficients. It accumulates the sum of weights and the sum of squared weights once per active source group, then fills the destination bins before evaluating the likelihood. Use `useAnalyticGradient: false` in `minimizerConfig` with this backend. The standard propagator supports analytic gradients for Additive RF.
 
 ### Example
 
