@@ -238,9 +238,14 @@ void AdditiveResponse::initializeImpl(){
       const int sourceBin = sample.recoBins[*origin];
       const int targetBin = sample.recoBins[*destination];
       auto source = sources.try_emplace({sourceBin, bin});
-      if( source.second ) { sample.responseBinsByRecoBin[sourceBin].push_back(bin); }
-      auto &curves = source.first->second.curves;
-      LogThrowIf(std::any_of(curves.begin(), curves.end(), [&](const Curve& curve_){
+      if( source.second ){
+        sample.responseBinsByRecoBin[sourceBin].push_back(bin);
+        auto& definition = source.first->second.definition;
+        definition = std::make_shared<AdditiveResponseSource>();
+        definition->origin = sourceBin;
+      }
+      auto &curves = source.first->second.definition->curves;
+      LogThrowIf(std::any_of(curves.begin(), curves.end(), [&](const auto& curve_){
                    return curve_.parameterIndex == *parameter and curve_.destination == targetBin;
                    }), "Duplicate Additive RF curve in " << sample.name);
       auto dial = factory.makeDial(graph.Get());
@@ -294,22 +299,23 @@ int AdditiveResponse::findResponseBin(const Event &event_) const{
 void AdditiveResponse::clearBindings(){
   _lastParameterValues_.clear();
   for( auto &response: _samples_ ){
-    response.yieldIndexByEvent.clear();
+    response.boundEventCount = 0;
     response.boundSources.clear();
   }
 }
 
-void AdditiveResponse::bind(const SampleSet &samples_){
+void AdditiveResponse::bind(SampleSet &samples_){
   clearBindings();
   for( auto &response: _samples_ ){
-    const auto &sample = samples_.getSampleList().at(response.index);
+    auto &sample = samples_.getSampleList().at(response.index);
     LogThrowIf(sample.isUseDynamicBinning(),
                "Additive RF cannot be combined with variable responses in " << response.name);
     for( auto &[key, source]: response.sources ){ source.yieldIndex = -1; }
-    const auto &events = sample.getEventList();
-    response.yieldIndexByEvent.assign(events.size(), -1);
-    for( std::size_t i = 0 ; i < events.size() ; ++i ){
-      const auto &indices = events[i].getIndices();
+    auto &events = sample.getEventList();
+    response.boundEventCount = events.size();
+    for( auto& event : events ){
+      auto &indices = event.getIndices();
+      indices.additiveResponseSource = -1;
       if( indices.additiveResponseBin < 0 ){ continue; }
       const SourceKey key{indices.bin, indices.additiveResponseBin};
       auto found = std::lower_bound(response.sources.begin(), response.sources.end(), key,
@@ -320,25 +326,30 @@ void AdditiveResponse::bind(const SampleSet &samples_){
         source.yieldIndex = int(response.boundSources.size());
         response.boundSources.push_back(found - response.sources.begin());
       }
-      response.yieldIndexByEvent[i] = source.yieldIndex;
+      indices.additiveResponseSource = source.yieldIndex;
     }
     std::sort(response.boundSources.begin(), response.boundSources.end());
     for( auto index: response.boundSources ){
-      auto &[key, source] = response.sources[index];
-      if( not source.destinations.empty() ){ continue; }
-      source.destinations.reserve(source.curves.size() + 1);
-      source.destinations.push_back(key.first);
-      for( const auto &curve: source.curves ){
-        source.destinations.push_back(curve.destination);
-        auto position = std::lower_bound(source.parameterIndices.begin(), source.parameterIndices.end(),
+      auto &source = response.sources[index].second;
+      source.responses.resize(source.definition->curves.size());
+      if( not source.definition->destinations.empty() ){ continue; }
+      if( source.definition.use_count() > 1 ){
+        source.definition = std::make_shared<AdditiveResponseSource>(*source.definition);
+      }
+      auto &definition = *source.definition;
+      definition.destinations.reserve(definition.curves.size() + 1);
+      definition.destinations.push_back(definition.origin);
+      for( const auto &curve: definition.curves ){
+        definition.destinations.push_back(curve.destination);
+        auto position = std::lower_bound(definition.parameterIndices.begin(), definition.parameterIndices.end(),
                                          curve.parameterIndex);
-        if( position == source.parameterIndices.end() or *position != curve.parameterIndex ){
-          source.parameterIndices.insert(position, curve.parameterIndex);
+        if( position == definition.parameterIndices.end() or *position != curve.parameterIndex ){
+          definition.parameterIndices.insert(position, curve.parameterIndex);
         }
       }
-      std::sort(source.destinations.begin(), source.destinations.end());
-      source.destinations.erase(std::unique(source.destinations.begin(), source.destinations.end()),
-                                source.destinations.end());
+      std::sort(definition.destinations.begin(), definition.destinations.end());
+      definition.destinations.erase(std::unique(definition.destinations.begin(), definition.destinations.end()),
+                                definition.destinations.end());
     }
   }
 }
@@ -351,44 +362,25 @@ std::vector<DialInputBuffer> AdditiveResponse::makeInputs() const{
   return inputs;
 }
 
-void AdditiveResponse::updateCoefficients(Source &source_, int sInitial_,
-                                          const std::vector<DialInputBuffer> &inputs_,
-                                          const std::vector<bool> &changed_, EvaluationBuffer &buffer_) const{
-  // This source is b_{sInitial,r}. Each curve supplies R for one parameter p and destination.
-  buffer_.sumRByParameter.assign(inputs_.size(), 0.);
-  buffer_.diagonalRByParameter.assign(inputs_.size(), 0.);
-  for( auto &curve: source_.curves ){
-    const int p = curve.parameterIndex;
-    if( changed_[p] ){ curve.response = curve.dial->evalResponse(inputs_[p]); }
-    const double R = curve.response;
-    buffer_.sumRByParameter[p] += R;
-    if( curve.destination == sInitial_ ){ buffer_.diagonalRByParameter[p] = std::max(0., R); }
-  }
-  double Y{1.};
-  for( int p: source_.parameterIndices ){ Y *= std::max(0., buffer_.sumRByParameter[p]); }
-
-  source_.coefficients.clear();
-  if( Y <= 0. ){
-    source_.coefficients.emplace_back(sInitial_, Y);
-    return;
-  }
-  auto &u = buffer_.uByDestination;
-  for( int sDestination: source_.destinations ){ u[sDestination] = 0.; }
-  u[sInitial_] = 1.;
-  constexpr double epsilon{1e-4};
-  for( const auto &curve: source_.curves ){
-    if( curve.destination != sInitial_ ){
-      u[curve.destination] += curve.response / (buffer_.diagonalRByParameter[curve.parameterIndex] + epsilon);
+void AdditiveResponse::updateCoefficients(Source &source_, const std::vector<DialInputBuffer> &inputs_,
+                                          const std::vector<bool> &changed_, AdditiveResponseMigration &migration_) const{
+  const auto& definition = *source_.definition;
+  for( std::size_t i = 0; i < definition.curves.size(); ++i ){
+    const auto& curve = definition.curves[i];
+    if( changed_[curve.parameterIndex] ){
+      source_.responses[i] = curve.dial->evalResponse(inputs_[curve.parameterIndex]);
     }
   }
-  double sumU{0.};
-  for( int sDestination: source_.destinations ){
-    u[sDestination] = std::max(0., u[sDestination]);
-    sumU += u[sDestination];
+  migration_.evaluate(definition, source_.responses, _parameters_.size());
+  auto& coefficients = source_.coefficients;
+  coefficients.clear();
+  if( migration_.Y <= 0. ){
+    coefficients.emplace_back(definition.origin, migration_.Y);
+    return;
   }
-  source_.coefficients.reserve(source_.destinations.size());
-  for( int sDestination: source_.destinations ){
-    source_.coefficients.emplace_back(sDestination, Y * u[sDestination] / sumU);
+  coefficients.reserve(definition.destinations.size());
+  for( int destination: definition.destinations ){
+    coefficients.emplace_back(destination, migration_.Y * migration_.uByDestination[destination] / migration_.sumU);
   }
 }
 
@@ -396,18 +388,18 @@ void AdditiveResponse::updateChangedCoefficients(const std::vector<bool> &change
                                                  GenericToolbox::ParallelWorker &threadPool_){
   struct CoefficientJob {
     Source* source;
-    int sInitial;
     std::size_t curveOffset;
   };
   std::vector<CoefficientJob> jobs;
   std::size_t curveCount{0};
   for( auto &response: _samples_ ){
     for( auto index: response.boundSources ){
-      auto &[key, source] = response.sources[index];
-      if( not std::any_of(source.parameterIndices.begin(), source.parameterIndices.end(),
+      auto& source = response.sources[index].second;
+      const auto& definition = *source.definition;
+      if( not std::any_of(definition.parameterIndices.begin(), definition.parameterIndices.end(),
                           [&](int p){ return changed_[p]; }) ){ continue; }
-      jobs.push_back({&source, key.first, curveCount});
-      curveCount += source.curves.size();
+      jobs.push_back({&source, curveCount});
+      curveCount += definition.curves.size();
     }
   }
   if( jobs.empty() ){ return; }
@@ -424,12 +416,9 @@ void AdditiveResponse::updateChangedCoefficients(const std::vector<bool> &change
       first = std::lower_bound(first, last, bounds.beginIndex, compareOffset);
       last = std::lower_bound(first, last, bounds.endIndex, compareOffset);
     }
-    EvaluationBuffer buffer;
+    AdditiveResponseMigration migration;
     for( auto job = first ; job != last ; ++job ){
-      auto &source = *job->source;
-      const auto requiredBins = std::size_t(source.destinations.back()) + 1;
-      if( buffer.uByDestination.size() < requiredBins ){ buffer.uByDestination.resize(requiredBins); }
-      updateCoefficients(source, job->sInitial, inputs, changed_, buffer);
+      updateCoefficients(*job->source, inputs, changed_, migration);
     }
   };
   if( threads == 1 or jobs.size() == 1 ){ update(-1); }
@@ -465,14 +454,14 @@ void AdditiveResponse::apply(SampleSet &samples_, GenericToolbox::ParallelWorker
     variances.assign(contents.size(), 0.);
     for( auto &content: contents ){ content.sumWeights = 0.; }
     const auto &events = sample.getEventList();
-    LogThrowIf(events.size() != response.yieldIndexByEvent.size(),
+    LogThrowIf(events.size() != response.boundEventCount,
                "Additive RF bindings no longer match the event list for " << response.name);
-    for( std::size_t i = 0 ; i < events.size() ; ++i ){
-      const int yieldIndex = response.yieldIndexByEvent[i];
-      const double weight = events[i].getEventWeight();
+    for( const auto& event : events ){
+      const int yieldIndex = event.getIndices().additiveResponseSource;
+      const double weight = event.getEventWeight();
       if( yieldIndex < 0 ){
         // Accumulate unmigrated events directly to preserve small incoming yields.
-        const int bin = events[i].getIndices().bin;
+        const int bin = event.getIndices().bin;
         if( bin >= 0 ){
           contents[bin].sumWeights += weight;
           variances[bin] += weight * weight;
