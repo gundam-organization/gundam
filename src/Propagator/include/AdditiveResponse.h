@@ -1,6 +1,7 @@
 #ifndef GUNDAM_ADDITIVE_RESPONSE_H
 #define GUNDAM_ADDITIVE_RESPONSE_H
 
+#include "AdditiveResponseSource.h"
 #include "BinSet.h"
 #include "DialInputBuffer.h"
 
@@ -11,7 +12,6 @@
 #include <utility>
 #include <vector>
 
-class DialBase;
 class Event;
 class EventDialCache;
 struct ParameterGradient;
@@ -23,7 +23,7 @@ namespace GenericToolbox{ class ParallelWorker; }
 class AdditiveResponse : public JsonBaseClass {
 public:
   void prepare(ParametersManager& parameters_, const SampleSet& samples_);
-  void bind(const SampleSet& samples_);
+  void bind(SampleSet& samples_);
   void clearBindings();
   void apply(SampleSet& samples_, GenericToolbox::ParallelWorker& threadPool_);
   struct BinGradient {
@@ -36,6 +36,16 @@ public:
   [[nodiscard]] const std::vector<std::string>& getBinningVariables(int sampleIndex_) const;
   [[nodiscard]] int findResponseBin(const Event& event_) const;
   [[nodiscard]] const auto& getParameterIndices() const{ return _parameterIndices_; }
+  [[nodiscard]] const auto& getParameters() const{ return _parameters_; }
+  template<typename Visitor>
+  void visitBoundSources(int sampleIndex_, Visitor&& visitor_) const{
+    const auto* sample = findSample(sampleIndex_);
+    if( sample == nullptr ){ return; }
+    for( auto index : sample->boundSources ){
+      const auto& source = sample->sources[index].second;
+      visitor_(source.yieldIndex, std::shared_ptr<const AdditiveResponseSource>(source.definition));
+    }
+  }
   [[nodiscard]] bool isEnabled() const{ return _isEnabled_; }
 
 protected:
@@ -43,17 +53,10 @@ protected:
   void initializeImpl() override;
 
 private:
-  struct Curve {
-    int parameterIndex;
-    int destination;
-    std::shared_ptr<const DialBase> dial;
-    double response{0.};
-  };
   struct Source {
-    std::vector<Curve> curves;
+    std::shared_ptr<AdditiveResponseSource> definition;
     int yieldIndex{-1};
-    std::vector<int> destinations;
-    std::vector<int> parameterIndices;
+    std::vector<double> responses;
     std::vector<std::pair<int, double>> coefficients;
   };
   using SourceKey = std::pair<int, int>;
@@ -74,23 +77,15 @@ private:
     std::vector<std::string> binningVariables;
     std::vector<std::pair<SourceKey, Source>> sources;
     std::vector<std::vector<int>> responseBinsByRecoBin;
-    std::vector<int> yieldIndexByEvent;
+    std::size_t boundEventCount{0};
     std::vector<std::size_t> boundSources;
     std::vector<WeightedYield> yields;
   };
 
-  struct EvaluationBuffer {
-    double Y{1.};
-    double sumU{1.};
-    std::vector<double> sumRByParameter;
-    std::vector<double> diagonalRByParameter;
-    std::vector<double> uByDestination;
-  };
   [[nodiscard]] std::vector<DialInputBuffer> makeInputs() const;
   void updateChangedCoefficients(const std::vector<bool>& changed_, GenericToolbox::ParallelWorker& threadPool_);
-  void updateCoefficients(Source& source_, int sInitial_,
-      const std::vector<DialInputBuffer>& inputs_, const std::vector<bool>& changed_, EvaluationBuffer& buffer_) const;
-  void evaluateMigration(const Source& source_, int sInitial_, EvaluationBuffer& buffer_) const;
+  void updateCoefficients(Source& source_, const std::vector<DialInputBuffer>& inputs_,
+      const std::vector<bool>& changed_, AdditiveResponseMigration& migration_) const;
   [[nodiscard]] const SampleResponse* findSample(int sampleIndex_) const;
 
   bool _isEnabled_{false};
