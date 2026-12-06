@@ -11,6 +11,7 @@ samples.  It owns the parameters, the samples, and the data loader.
 
 | Option                                                      | Type       | Description                                                                                | Default |
 |-------------------------------------------------------------|------------|--------------------------------------------------------------------------------------------|---------|
+| [additiveResponseConfig](AdditiveResponse.md)               | json       | Redistribute weighted yields using precomputed migration curves                             |         |
 | [sampleSetConfig](SampleSet.md)                             | json       | Configure the samples that will be compared data vs model                                  |         |
 | [parametersManagerConfig/parameterSetList](ParameterSet.md) | json       | Configure the parameters that will affect the model                                        |         |
 | [parameterInjection/parameterSetList](ParameterSet.md)      | list(json) | Override values for the parameters                                                         |         |
