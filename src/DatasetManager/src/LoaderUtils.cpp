@@ -32,7 +32,7 @@ namespace LoaderUtils{
   std::vector<std::string> getRelevantVarNames(const std::vector<Histogram::BinContext>& binList_){
     std::vector<std::string> relevantVarNames;
     for( auto& bin : binList_ ){
-      for( auto& edges : bin.bin.getEdgesList() ) {
+      for( auto& edges : bin.getBin().getEdgesList() ) {
         GenericToolbox::addIfNotInVector(edges.varName, relevantVarNames);
       }
     }
