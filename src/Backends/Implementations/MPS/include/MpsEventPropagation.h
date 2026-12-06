@@ -2,6 +2,7 @@
 #define GUNDAM_MPS_EVENT_PROPAGATION_H
 
 #include "DevicePropagationModel.h"
+#include "DeviceAdditiveResponse.h"
 #include "GradientTypes.h"
 #include "EventStateCache.h"
 #include "PropagationResult.h"
@@ -48,9 +49,10 @@ namespace Backends {
       EventWeights, BinCounts, BinPositions, BinContributions, ChunkOffsets, Chunks, BinFactors, BinFactorOffsets, FactoredDialMask, ResidualSums, ResidualSquares,
       PartialSums, PartialSquares, HistogramSums, HistogramSquares, ReadbackSums, ReadbackSquares,
       ReadbackVariables, ReadbackBins, ReadbackCounts, ReadbackContributions, ReadbackWeights, FormulaPrograms, FormulaInstructions, FormulaConstants,
-      ProgramInputs, CompositePrograms, CompositeInstructions, CompositeBindings, CompositeOutputRanges, CompositeOutputs, ProgramScratch, LikelihoodBins, LikelihoodCount, LikelihoodPartials, LikelihoodTotal, LikelihoodReadback, GradientDials, GradientEvents, GradientBins, GradientIndices, GradientOffsets, GradientOccurrences, GradientResponses, GradientScales, GradientContributions, GradientTotal, GradientReadback, GradientBindings, GradientRanges, GradientInputOffsets, GradientScratch, GradientExternal, GradientWork, Count
+      ProgramInputs, CompositePrograms, CompositeInstructions, CompositeBindings, CompositeOutputRanges, CompositeOutputs, ProgramScratch, LikelihoodBins, LikelihoodCount, LikelihoodPartials, LikelihoodTotal, LikelihoodReadback, GradientDials, GradientEvents, GradientBins, GradientIndices, GradientOffsets, GradientOccurrences, GradientResponses, GradientScales, GradientContributions, GradientTotal, GradientReadback, GradientBindings, GradientRanges, GradientInputOffsets, GradientScratch, GradientExternal, GradientWork, AdditiveRawSums, AdditiveRawSquares, AdditiveEdges, AdditiveSourceOffsets,
+      AdditiveDestinationOffsets, AdditiveDestinationEdges, AdditiveCoefficients, AdditiveScales, AdditiveAdjoints, Count
     };
-    enum class Kernel { Dials, Events, Binning, ClearCounts, CountContributions, IndexChunks, Scatter, Reduce, Finish, ReduceParallel, LikelihoodPartials, LikelihoodFinish, GradientDials, GradientBins, GradientEvents, GradientReduce, ApplyBinFactors, Count };
+    enum class Kernel { Dials, Events, Binning, ClearCounts, CountContributions, IndexChunks, Scatter, Reduce, Finish, ReduceParallel, LikelihoodPartials, LikelihoodFinish, GradientDials, GradientBins, GradientEvents, GradientReduce, ApplyBinFactors, AdditiveDestinations, AdditivePullback, Count };
     id<MTLBuffer> buffer(Buffer buffer_) const { return _buffers_[std::size_t(buffer_)]; }
     struct DialGroup { std::size_t dependency, first, count; bool external; };
     struct MultiDialGroup { std::vector<std::size_t> parameters; std::size_t first, count; };
@@ -71,6 +73,7 @@ namespace Backends {
     const PropagationView* _model_{nullptr};
     std::size_t _dialCount_{0};
     DevicePropagationModel _packed_{};
+    DeviceAdditiveResponse _additive_{};
     EventStateCache _cache_{};
     EventState _state_{};
     std::vector<std::uint64_t> _externalGenerations_{};

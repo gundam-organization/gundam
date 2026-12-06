@@ -78,7 +78,7 @@ void Backends::MpsBackend::buildShared(std::shared_ptr<const EngineView> engineV
   const auto& likelihoodModel = _impl_->likelihoodModel();
   _impl_->useEventPropagation = _impl_->propagationMode == MpsPropagationMode::cachedResponses
       or hasPortableLikelihood(likelihoodModel)
-      or model.requiresEventBinning() or model.hasReweightCap;
+      or model.requiresEventBinning() or model.hasReweightCap or not model.additiveResponseSources.empty();
   for( const auto& dial : model.dials ){
     ++_impl_->dialTypeCounts.at(std::size_t(dial.type));
     if( dial.type == BackendDialType::Formula or dial.type == BackendDialType::Composite ){ _impl_->useEventPropagation = true; }

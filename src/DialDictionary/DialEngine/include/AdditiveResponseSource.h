@@ -27,8 +27,15 @@ struct AdditiveResponseMigration {
   std::vector<double> diagonalRByParameter;
   std::vector<double> uByDestination;
 
+  // Pull the adjoint of the migration coefficients back to local dial parameters.
+  // Gradients are ordered like source.destinations, responses and slopes like source.curves.
+  void accumulateGradient(const AdditiveResponseSource& source_, const double* responses_,
+                          const double* slopes_, const double* coefficientGradients_,
+                          double* parameterGradients_);
   void evaluate(const AdditiveResponseSource& source_, const double* responses_,
                 std::size_t parameterCount_);
+private:
+  std::vector<double> _relativeGradients_, _diagonalGradients_, _diagonalSlopes_;
 };
 
 #endif

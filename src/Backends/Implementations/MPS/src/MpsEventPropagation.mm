@@ -13,7 +13,7 @@
 
 namespace {
 const char* const kDiagnosticKernelNames[]{"evaluate_propagation_dials", "propagate_event_state", "rebin_events", "clear_contribution_counts",
-    "count_bin_contributions", "index_histogram_chunks", "scatter_bin_contributions", "reduce_histogram_chunks", "finish_dynamic_histograms", "reduce_histogram_chunks_parallel", "evaluate_likelihood_partials", "finish_likelihood", "gradient_dials", "gradient_bins", "gradient_events", "gradient_reduce", "apply_bin_factors"};
+    "count_bin_contributions", "index_histogram_chunks", "scatter_bin_contributions", "reduce_histogram_chunks", "finish_dynamic_histograms", "reduce_histogram_chunks_parallel", "evaluate_likelihood_partials", "finish_likelihood", "gradient_dials", "gradient_bins", "gradient_events", "gradient_reduce", "apply_bin_factors", "additive_destinations", "additive_pullback"};
 }
 
 Backends::MpsEventPropagation::MpsEventPropagation(id<MTLDevice> device_, id<MTLCommandQueue> queue_, id<MTLLibrary> library_)
@@ -42,6 +42,7 @@ void Backends::MpsEventPropagation::clear() {
   _model_ = nullptr;
   _dialCount_ = 0;
   _packed_ = DevicePropagationModel();
+  _additive_ = DeviceAdditiveResponse();
   _state_ = EventState();
   _cache_ = EventStateCache();
   _valid_ = false;
@@ -196,9 +197,24 @@ void Backends::MpsEventPropagation::build(const PropagationView& model_, const L
   for( auto slot : {Buffer::PartialSums, Buffer::PartialSquares} ){
     allocate(slot, std::size_t(_packed_.histogramChunkCapacity) * sizeof(ObservableScalar));
   }
+  const auto predictionBins = std::size_t(model_.totalBins) + model_.samples.size();
   for( auto slot : {Buffer::HistogramSums, Buffer::HistogramSquares} ){
-    allocate(slot, std::size_t(_packed_.histogramBins) * sizeof(ObservableScalar));
+    allocate(slot, predictionBins * sizeof(ObservableScalar));
   }
+  _additive_.build(model_, int(predictionBins));
+  if( not _additive_.empty() ){
+    for( auto slot : {Buffer::AdditiveRawSums, Buffer::AdditiveRawSquares} ){
+      allocate(slot, std::size_t(_packed_.histogramBins) * sizeof(ObservableScalar));
+    }
+    upload(Buffer::AdditiveEdges, "Additive RF edges", _additive_.edges);
+    upload(Buffer::AdditiveSourceOffsets, "Additive RF source offsets", _additive_.sourceOffsets);
+    upload(Buffer::AdditiveDestinationOffsets, "Additive RF destination offsets", _additive_.destinationOffsets);
+    upload(Buffer::AdditiveDestinationEdges, "Additive RF destination edges", _additive_.destinationEdges);
+    allocate(Buffer::AdditiveCoefficients, _additive_.edges.size() * sizeof(ObservableScalar), true);
+    allocate(Buffer::AdditiveScales, model_.additiveResponseSources.size() * 2 * sizeof(ObservableScalar));
+    allocate(Buffer::AdditiveAdjoints, _additive_.edges.size() * sizeof(ObservableScalar), true);
+  }
+  else{ allocate(Buffer::AdditiveScales, 2 * sizeof(ObservableScalar)); }
   // Readback buffers are created lazily for EventState/EventWeights, which fits
   // usually leave resident. Histogram readback is allocated lazily for diagnostics.
   auto* control = static_cast<DevicePropagationControl*>(buffer(Buffer::Control).contents);
@@ -227,7 +243,7 @@ void Backends::MpsEventPropagation::buildDialCache() {
   _lastReusedResidualHistograms_ = false;
   _binFactorReuseCount_ = 0;
   _eventWeightsValid_ = false;
-  const auto binFactors = findBinFactors(*_model_, _packed_.histogramBins, [this](const auto& event_){
+  const auto binFactors = not _additive_.empty() ? BinFactors{} : findBinFactors(*_model_, _packed_.histogramBins, [this](const auto& event_){
     const auto& packed = _packed_.events[event_.resultIndex];
     if( packed.fixedBin < 0 ){ return std::size_t(-1); }
     return std::size_t(_packed_.samples[packed.sample].binOffset) + packed.fixedBin;
@@ -467,7 +483,12 @@ void Backends::MpsEventPropagation::propagateImpl(const PropagationInputs& input
   }
   const bool rebin = _cache_.needsUpdate(inputs_) or not _valid_;
   const bool rebuildResiduals = factor_ and not _residualHistogramsValid_;
-  const bool updatePrediction = updateWeights or rebin or rebuildResiduals;
+  const bool additiveChanged = _additive_.updateCoefficients(inputs_.parameters.values);
+  if( additiveChanged ){
+    auto* coefficients = static_cast<ObservableScalar*>(buffer(Buffer::AdditiveCoefficients).contents);
+    std::copy(_additive_.coefficients.begin(), _additive_.coefficients.end(), coefficients);
+  }
+  const bool updatePrediction = updateWeights or rebin or rebuildResiduals or additiveChanged;
   const bool rebuildHistograms = rebin or rebuildResiduals or (factor_ ? updateResidualWeights : updateWeights);
   control.binFactorMode = not factor_ ? DeviceBinFactorMode::Disabled
       : _multiFactorBinCount_ ? DeviceBinFactorMode::Multiple : DeviceBinFactorMode::Single;
@@ -496,10 +517,17 @@ void Backends::MpsEventPropagation::propagateImpl(const PropagationInputs& input
     dispatch(encoder, parallel ? Kernel::ReduceParallel : Kernel::Reduce, std::size_t(_packed_.histogramChunkCapacity) * (parallel ? 32 : 1), {Buffer::Chunks, Buffer::BinContributions, Buffer::Contributions,
       Buffer::EventWeights, Buffer::PartialSums, Buffer::PartialSquares, Buffer::Control});
     dispatch(encoder, Kernel::Finish, _packed_.histogramBins, {Buffer::ChunkOffsets, Buffer::PartialSums, Buffer::PartialSquares,
-      factor_ ? Buffer::ResidualSums : Buffer::HistogramSums, factor_ ? Buffer::ResidualSquares : Buffer::HistogramSquares, Buffer::Control});
+      not _additive_.empty() ? Buffer::AdditiveRawSums : (factor_ ? Buffer::ResidualSums : Buffer::HistogramSums),
+      not _additive_.empty() ? Buffer::AdditiveRawSquares : (factor_ ? Buffer::ResidualSquares : Buffer::HistogramSquares), Buffer::Control});
   }
   // Residual sums stay resident across updates to the common factors.
   if( updatePrediction ){
+    if( not _additive_.empty() ){
+      dispatch(encoder, Kernel::AdditiveDestinations, _additive_.destinationOffsets.size() - 1,
+          {Buffer::AdditiveDestinationOffsets, Buffer::AdditiveDestinationEdges, Buffer::AdditiveEdges,
+           Buffer::AdditiveCoefficients, Buffer::AdditiveRawSums, Buffer::AdditiveRawSquares,
+           Buffer::HistogramSums, Buffer::HistogramSquares});
+    }
     if( factor_ ){
       dispatch(encoder, Kernel::ApplyBinFactors, _packed_.histogramBins, {Buffer::BinFactors, Buffer::Responses,
           Buffer::ResidualSums, Buffer::ResidualSquares, Buffer::HistogramSums, Buffer::HistogramSquares, Buffer::Control, Buffer::BinFactorOffsets});
@@ -573,7 +601,7 @@ void Backends::MpsEventPropagation::materializeHistograms(PropagationResult& res
   auto start = std::chrono::steady_clock::now();
   auto command = [_queue_ commandBuffer];
   auto blit = [command blitCommandEncoder];
-  const auto bytes = std::size_t(_packed_.histogramBins) * sizeof(ObservableScalar);
+  const auto bytes = (std::size_t(_model_->totalBins) + _model_->samples.size()) * sizeof(ObservableScalar);
   copy(blit, Buffer::HistogramSums, Buffer::ReadbackSums, bytes);
   copy(blit, Buffer::HistogramSquares, Buffer::ReadbackSquares, bytes);
   [blit endEncoding];
@@ -588,8 +616,8 @@ void Backends::MpsEventPropagation::materializeHistograms(PropagationResult& res
   };
   readValues(sums, _model_->totalBins, result_.histSums);
   readValues(squares, _model_->totalBins, result_.histSumSquares);
-  readValues(sums + _model_->totalBins, _packed_.histogramBins - _model_->totalBins, result_.outsideSums);
-  readValues(squares + _model_->totalBins, _packed_.histogramBins - _model_->totalBins, result_.outsideSumSquares);
+  readValues(sums + _model_->totalBins, _model_->samples.size(), result_.outsideSums);
+  readValues(squares + _model_->totalBins, _model_->samples.size(), result_.outsideSumSquares);
   timing_.histogramReadbackBytes += 2 * bytes;
   timing_.histogramReadbackSeconds += secondsSince(start);
 }
@@ -649,6 +677,10 @@ const Backends::EventState& Backends::MpsEventPropagation::materializeState(Back
     _state_.bins[i] = bins[i];
     const auto& event = _packed_.events[i];
     const auto& sample = _packed_.samples[event.sample];
+    if( event.additiveBin >= 0 ){
+      if( bins[i] >= 0 ){ _state_.contributions[i].push_back({bins[i], 1.}); }
+      continue;
+    }
     for( std::size_t j = 0; j < counts[i]; ++j ){
       const auto& contribution = contributions[event.firstContribution + j];
       int bin = contribution.binIndex >= model.totalBins ? -1 : contribution.binIndex - int(sample.binOffset);
@@ -703,7 +735,8 @@ std::string Backends::MpsEventPropagation::getDiagnostics() const {
   out["contributionCapacity"] = _packed_.contributionCapacity;
   out["histogramChunkCapacity"] = _packed_.histogramChunkCapacity;
   out["buffers"] = JsonType::array();
-  const char* names[]{"Events", "Samples", "Dials", "DialInputs", "DialInputRanges", "Targets", "Intervals", "Bins", "Nodes", "Bounds", "NodeBins", "ReusableBins", "WeightDialIndices", "VariableDialIndices", "Payloads", "Parameters", "ExternalWeights", "Responses", "DialIndices", "DialRanges", "Variables", "HostValues", "HostEdits", "DirtyEvents", "HardBins", "EventCounts", "Contributions", "ChangedSamples", "Control", "EventWeights", "BinCounts", "BinPositions", "BinContributions", "ChunkOffsets", "Chunks", "BinFactors", "BinFactorOffsets", "FactoredDialMask", "ResidualSums", "ResidualSquares", "PartialSums", "PartialSquares", "HistogramSums", "HistogramSquares", "ReadbackSums", "ReadbackSquares", "ReadbackVariables", "ReadbackBins", "ReadbackCounts", "ReadbackContributions", "ReadbackWeights", "FormulaPrograms", "FormulaInstructions", "FormulaConstants", "ProgramInputs", "CompositePrograms", "CompositeInstructions", "CompositeBindings", "CompositeOutputRanges", "CompositeOutputs", "ProgramScratch", "LikelihoodBins", "LikelihoodCount", "LikelihoodPartials", "LikelihoodTotal", "LikelihoodReadback", "GradientDials", "GradientEvents", "GradientBins", "GradientIndices", "GradientOffsets", "GradientOccurrences", "GradientResponses", "GradientScales", "GradientContributions", "GradientTotal", "GradientReadback", "GradientBindings", "GradientRanges", "GradientInputOffsets", "GradientScratch", "GradientExternal", "GradientWork"};
+  const char* names[]{"Events", "Samples", "Dials", "DialInputs", "DialInputRanges", "Targets", "Intervals", "Bins", "Nodes", "Bounds", "NodeBins", "ReusableBins", "WeightDialIndices", "VariableDialIndices", "Payloads", "Parameters", "ExternalWeights", "Responses", "DialIndices", "DialRanges", "Variables", "HostValues", "HostEdits", "DirtyEvents", "HardBins", "EventCounts", "Contributions", "ChangedSamples", "Control", "EventWeights", "BinCounts", "BinPositions", "BinContributions", "ChunkOffsets", "Chunks", "BinFactors", "BinFactorOffsets", "FactoredDialMask", "ResidualSums", "ResidualSquares", "PartialSums", "PartialSquares", "HistogramSums", "HistogramSquares", "ReadbackSums", "ReadbackSquares", "ReadbackVariables", "ReadbackBins", "ReadbackCounts", "ReadbackContributions", "ReadbackWeights", "FormulaPrograms", "FormulaInstructions", "FormulaConstants", "ProgramInputs", "CompositePrograms", "CompositeInstructions", "CompositeBindings", "CompositeOutputRanges", "CompositeOutputs", "ProgramScratch", "LikelihoodBins", "LikelihoodCount", "LikelihoodPartials", "LikelihoodTotal", "LikelihoodReadback", "GradientDials", "GradientEvents", "GradientBins", "GradientIndices", "GradientOffsets", "GradientOccurrences", "GradientResponses", "GradientScales", "GradientContributions", "GradientTotal", "GradientReadback", "GradientBindings", "GradientRanges", "GradientInputOffsets", "GradientScratch", "GradientExternal", "GradientWork", "AdditiveRawSums", "AdditiveRawSquares", "AdditiveEdges",
+    "AdditiveSourceOffsets", "AdditiveDestinationOffsets", "AdditiveDestinationEdges", "AdditiveCoefficients", "AdditiveScales", "AdditiveAdjoints"};
   static_assert(sizeof(names) / sizeof(*names) == std::size_t(Buffer::Count));
   for( std::size_t i = 0; i < _buffers_.size(); ++i ){
     auto value = _buffers_[i];
@@ -728,8 +761,10 @@ bool Backends::MpsEventPropagation::hasGradientBuffers() const {
 
 void Backends::MpsEventPropagation::prepareGradient(const EngineView& view_) {
   if( hasGradientBuffers() ){ return; }
+  _additive_.validateGradient();
   MpsGradientModel model;
   model.build(view_);
+  model.work.additiveSourceOffset = DeviceIndex(_model_->totalBins + _model_->samples.size());
   _gradientWork_ = model.work;
   auto upload = [&](Buffer slot_, const auto& data_){
     LogThrowIf(data_.size() > _device_.maxBufferLength / sizeof(typename std::decay_t<decltype(data_)>::value_type),
@@ -762,7 +797,7 @@ void Backends::MpsEventPropagation::prepareGradient(const EngineView& view_) {
     upload(Buffer::GradientWork, std::vector<GradientWork<ObservableScalar>>{model.work});
   }
   catch(...){
-    for( std::size_t i = std::size_t(Buffer::GradientDials); i < std::size_t(Buffer::Count); ++i ) releaseBuffer(_buffers_[i]);
+    for( std::size_t i = std::size_t(Buffer::GradientDials); i <= std::size_t(Buffer::GradientWork); ++i ) releaseBuffer(_buffers_[i]);
     throw;
   }
 }
@@ -785,11 +820,16 @@ std::vector<double> Backends::MpsEventPropagation::getLikelihoodGradient(const E
        Buffer::GradientWork, Buffer::CompositeBindings});
   dispatch(encoder, Kernel::GradientBins, _gradientWork_.bins,
       {Buffer::GradientBins, Buffer::HistogramSums, Buffer::HistogramSquares, Buffer::GradientScales, Buffer::GradientWork});
+  if( not _additive_.empty() ){
+    dispatch(encoder, Kernel::AdditivePullback, _model_->additiveResponseSources.size(),
+        {Buffer::AdditiveSourceOffsets, Buffer::AdditiveEdges, Buffer::AdditiveCoefficients,
+         Buffer::AdditiveRawSums, Buffer::AdditiveRawSquares, Buffer::GradientScales, Buffer::AdditiveScales, Buffer::AdditiveAdjoints});
+  }
   dispatch(encoder, Kernel::GradientEvents, _gradientWork_.events,
       {Buffer::GradientEvents, Buffer::GradientIndices, Buffer::GradientInputOffsets, Buffer::Responses,
        Buffer::GradientResponses, Buffer::GradientScales, Buffer::EventWeights, Buffer::GradientContributions, Buffer::GradientWork,
        Buffer::Events, Buffer::Samples, Buffer::Targets, Buffer::VariableDialIndices, Buffer::Variables,
-       Buffer::EventCounts, Buffer::Contributions, Buffer::Nodes, Buffer::Bounds, Buffer::NodeBins, Buffer::Bins, Buffer::Intervals});
+       Buffer::EventCounts, Buffer::Contributions, Buffer::Nodes, Buffer::Bounds, Buffer::NodeBins, Buffer::Bins, Buffer::Intervals, Buffer::AdditiveScales});
   dispatch(encoder, Kernel::GradientReduce, std::size_t(_gradientWork_.parameters)*128,
       {Buffer::GradientOffsets, Buffer::GradientOccurrences, Buffer::GradientContributions, Buffer::GradientTotal});
   [encoder endEncoding];
@@ -802,7 +842,14 @@ std::vector<double> Backends::MpsEventPropagation::getLikelihoodGradient(const E
   std::vector<double> gradient(_gradientWork_.parameters);
   for( std::size_t i = 0; i < gradient.size(); ++i ){
     gradient[i] = double(values[i].high) + values[i].low;
-    LogThrowIf(not std::isfinite(gradient[i]), "Non-finite MPS likelihood gradient.");
   }
+  if( not _additive_.empty() ){
+    const auto* adjoints = static_cast<const ObservableScalar*>(buffer(Buffer::AdditiveAdjoints).contents);
+    std::vector<double> coefficientGradients(_additive_.edges.size());
+    std::transform(adjoints, adjoints + coefficientGradients.size(), coefficientGradients.begin(),
+        [](ObservableScalar value_){ return double(value_.high) + value_.low; });
+    _additive_.accumulateGradient(coefficientGradients, gradient);
+  }
+  for( double value : gradient ){ LogThrowIf(not std::isfinite(value), "Non-finite MPS likelihood gradient."); }
   return gradient;
 }

@@ -10,6 +10,8 @@
 #include "BackendTypes.h"
 #include "PropagationInputs.h"
 #include "EventStateCache.h"
+#include "DeviceAdditiveResponse.h"
+#include "Semantics/BackendAdditiveResponse.h"
 #include "Semantics/BackendVariableResponse.h"
 
 #include <cuda_runtime.h>
@@ -123,6 +125,11 @@ namespace {
 
   struct WeightBuffers {
     std::unique_ptr<GradientBuffers> gradient;
+    Backends::DeviceAdditiveResponse additive;
+    DeviceBuffer<Backends::DeviceAdditiveEdge> additiveEdges;
+    DeviceBuffer<Backends::DeviceIndex> additiveSourceOffsets, additiveDestinationOffsets, additiveDestinationEdges;
+    DeviceBuffer<double> additiveCoefficients, additiveSums, additiveSquares, additiveAdjoints;
+    DeviceBuffer<Backends::GradientSemantics::DialEvaluation<double>> additiveScales;
     DeviceBuffer<Backends::LikelihoodBin<double>> likelihoodBins;
     DeviceBuffer<double> likelihoodPartials, likelihoodTotal;
     unsigned int likelihoodBlockSize{256};
@@ -406,7 +413,7 @@ namespace {
       const Backends::BackendVariableResponseDescriptor* targets_, const std::uint32_t* indices_,
       const double* responses_, double* variables_, const double* hostValues_, const std::uint8_t* hostEdits_,
       int* stateBins_, int* keys_, std::size_t* eventSlots_, int* changedSamples_, unsigned long long* counters_,
-      int totalBins_, bool updateVariables_, bool force_, bool first_, int* error_) {
+      int sourceOffset_, int momentCount_, bool updateVariables_, bool force_, bool first_, int* error_) {
     using namespace Backends;
     unsigned long long candidates = 0, rebinned = 0, contributions = 0;
     for( std::size_t i = std::size_t(blockIdx.x) * blockDim.x + threadIdx.x;
@@ -452,7 +459,8 @@ namespace {
       // Reinitialize in original event order before the stable sort. This keeps
       // each histogram's reduction deterministic, independently of result slots.
       if( keys_ ){
-        keys_[i] = globalBin < 0 ? totalBins_ : globalBin;
+        if( event.additiveResponseSource >= 0 ){ globalBin = sourceOffset_ + event.additiveResponseSource; }
+        keys_[i] = globalBin < 0 ? momentCount_ : globalBin;
         eventSlots_[i] = slot;
       }
     }
@@ -496,7 +504,7 @@ namespace {
         }
         else if( sample.isDynamic ){ count = stateBins_[event.resultIndex] >= 0 ? 1 : 0; }
       }
-      counts_[i] = count;
+      counts_[i] = event.additiveResponseSource >= 0 ? 1 : count;
     }
     addWarpCounter(counters_ + 2, contributions);
   }
@@ -506,12 +514,16 @@ namespace {
       const Backends::BinningInterval* intervals_, const Backends::CudaBinningNode* nodes_,
       const Backends::CudaBinningBound* bounds_, const double* variables_, const int* stateBins_,
       const Backends::CudaBinningResult* results_, const std::size_t* offsets_,
-      Backends::CudaBinContribution* contributions_, int histogramBins_, int* error_) {
+      Backends::CudaBinContribution* contributions_, int histogramBins_, int sourceOffset_, int* error_) {
     for( std::size_t i = std::size_t(blockIdx.x) * blockDim.x + threadIdx.x;
          i < count_; i += std::size_t(blockDim.x) * gridDim.x ){
       const auto first = offsets_[i], count = offsets_[i + 1] - first;
       if( count == 0 ){ continue; }
       const auto& event = events_[i];
+      if( event.additiveResponseSource >= 0 ){
+        contributions_[first] = {event.resultIndex, sourceOffset_ + event.additiveResponseSource, 1.};
+        continue;
+      }
       int bin = event.globalBinIndex;
       if( event.samplePosition < sampleCount_ ){
         const auto& sample = samples_[event.samplePosition];
@@ -524,6 +536,29 @@ namespace {
         if( sample.isDynamic ){ bin = sample.binOffset + stateBins_[event.resultIndex]; }
       }
       contributions_[first] = {event.resultIndex, bin, 1.};
+    }
+  }
+
+  __global__ void gatherAdditiveDestinations(Backends::DeviceIndex count_,
+      const Backends::DeviceIndex* offsets_, const Backends::DeviceIndex* indices_,
+      const Backends::DeviceAdditiveEdge* edges_, const double* coefficients_,
+      const double* sums_, const double* squares_, double* prediction_, double* predictionSquares_) {
+    const auto bin = Backends::DeviceIndex(blockIdx.x * blockDim.x + threadIdx.x);
+    if( bin < count_ ){
+      Backends::AdditiveSemantics::gatherDestination(bin, offsets_, indices_, edges_, coefficients_,
+                                                   sums_, squares_, prediction_, predictionSquares_);
+    }
+  }
+
+  __global__ void pullbackAdditiveSources(Backends::DeviceIndex count_,
+      const Backends::DeviceIndex* offsets_, const Backends::DeviceAdditiveEdge* edges_,
+      const double* coefficients_, const double* sums_, const double* squares_,
+      const Backends::GradientSemantics::DialEvaluation<double>* scales_,
+      Backends::GradientSemantics::DialEvaluation<double>* sourceScales_, double* adjoints_) {
+    const auto source = Backends::DeviceIndex(blockIdx.x * blockDim.x + threadIdx.x);
+    if( source < count_ ){
+      Backends::AdditiveSemantics::pullbackSource(source, offsets_, edges_, coefficients_, sums_, squares_,
+                                                scales_, sourceScales_, adjoints_);
     }
   }
 
@@ -834,11 +869,23 @@ void Backends::CudaDeviceContext::build(const CudaWeightModel& model_, const Pro
     b.surfaceOffset = model_.surfaceOffset;
     b.updatePlan.ranges.reserve(model_.parameterCount + b.surfaceGroups.size() + b.multiInputGroups.size());
     b.responseUpdates.allocate(model_.parameterCount + b.surfaceGroups.size() + b.multiInputGroups.size());
-    b.histogramBins = model_.binOffsets.size() - 1;
+    b.histogramBins = original_.totalBins;
     b.hasSmoothedBinning = model_.hasSmoothedBinning;
     const auto histogramCount = b.histogramBins + (b.hasSmoothedBinning ? model_.samples.size() : 0);
-    if( b.hasSmoothedBinning ){ b.binOffsets.allocate(histogramCount + 1); }
-    else{ b.binOffsets.upload(model_.binOffsets, _impl_->stream); }
+    const auto momentCount = DeviceAdditiveResponse::momentCount(original_, histogramCount);
+    const auto& stream = _impl_->stream;
+    if( b.hasSmoothedBinning ){ b.binOffsets.allocate(std::size_t(momentCount) + 1); }
+    else{ b.binOffsets.upload(model_.binOffsets, stream); }
+    b.additive.build(original_, int(histogramCount));
+    if( not b.additive.empty() ){
+      b.additiveSums.allocate(momentCount);
+      b.additiveSquares.allocate(momentCount);
+      b.additiveEdges.upload(b.additive.edges, stream);
+      b.additiveSourceOffsets.upload(b.additive.sourceOffsets, stream);
+      b.additiveDestinationOffsets.upload(b.additive.destinationOffsets, stream);
+      b.additiveDestinationEdges.upload(b.additive.destinationEdges, stream);
+      b.additiveCoefficients.allocate(b.additive.edges.size());
+    }
     b.hasEventState = model_.hasEventState;
     b.onlyFastPrograms = model_.onlyFastPrograms;
     if( b.hasEventState ){
@@ -948,9 +995,12 @@ void Backends::CudaDeviceContext::propagateImpl(const PropagationInputs& inputs_
         or (directPrograms and b.updatePlan.dialCount < b.dialCount - b.externalDialCount));
     const auto candidates = sparse ? b.updatePlan.dialCount : b.dialCount - b.externalDialCount;
     const bool residualsValid = reuse and b.predictionFactored and not inputs_.forceBinningUpdate;
-    const bool updatePrediction = not reusePrediction_ or not reuse or updateState or (factorBins_ and not residualsValid)
+    const bool additiveChanged = b.additive.updateCoefficients(parameters_);
+    const bool rebuildPrediction = not reusePrediction_ or not reuse or updateState or (factorBins_ and not residualsValid)
         or inputs_.forceBinningUpdate or candidates != 0 or b.externalUpdatePlan.dialCount != 0;
-    bool rebuildHistograms = updatePrediction;
+    const bool updatePrediction = rebuildPrediction or additiveChanged;
+    bool rebuildHistograms = rebuildPrediction;
+    const auto momentCount = b.additive.empty() ? b.sums.size : b.additiveSums.size;
     if( factorBins_ and residualsValid and updatePrediction ){
       const auto& dependencies = b.binFactorDependencies;
       const bool changedParameter = std::any_of(dependencies.weightParameters.begin(), dependencies.weightParameters.end(),
@@ -994,6 +1044,10 @@ void Backends::CudaDeviceContext::propagateImpl(const PropagationInputs& inputs_
     timing_.cachePreparationSeconds = std::chrono::duration<double>(
         std::chrono::steady_clock::now() - preparationStart).count();
     record(0);
+    if( not b.additive.empty() and (additiveChanged or not b.cachePrimed) ){
+      checkCuda(cudaMemcpyAsync(b.additiveCoefficients.data, b.additive.coefficients.data(),
+          b.additiveCoefficients.size * sizeof(double), cudaMemcpyHostToDevice, stream), "Additive RF coefficient upload");
+    }
     if( sparseEvents and rebuildHistograms and not b.eventSelectionCache.result().groups.empty() ){
       checkCuda(cudaMemcpyAsync(b.selectedEventGroups.data, b.eventSelectionCache.result().groups.data(),
           b.eventSelectionCache.result().groups.size() * sizeof(std::uint32_t), cudaMemcpyHostToDevice, stream), "selected event groups upload");
@@ -1125,7 +1179,7 @@ void Backends::CudaDeviceContext::propagateImpl(const PropagationInputs& inputs_
             b.binningNodes.data, b.binningBounds.data, b.variableResponses.data,
             b.variableDialIndices.data, b.responses.data, b.nextVariables.data, b.hostVariables.data, b.hostEdits.data,
             b.nextStateBins.data, b.histogramKeys.data, b.binEvents.data, b.changedSamples.data, b.stateCounters.data,
-            int(b.histogramBins), b.stateCache.variableInputsChanged(), inputs_.forceBinningUpdate, not b.cachePrimed, b.error.data);
+            int(b.sums.size), int(momentCount), b.stateCache.variableInputsChanged(), inputs_.forceBinningUpdate, not b.cachePrimed, b.error.data);
         checkCuda(cudaGetLastError(), "observable response and strict binning kernel launch");
       }
     }
@@ -1152,7 +1206,7 @@ void Backends::CudaDeviceContext::propagateImpl(const PropagationInputs& inputs_
         writeContributions<<<gridSize(b.events.size), blockSize, 0, stream>>>(b.stateEvents.data, b.events.size,
             b.samples.data, b.samples.size, b.bins.data, b.intervals.data,
             b.binningNodes.data, b.binningBounds.data, b.nextVariables.data, b.nextStateBins.data,
-            b.binningResults.data, b.nextContributionOffsets.data, b.nextContributions.data, int(b.histogramBins), b.error.data);
+            b.binningResults.data, b.nextContributionOffsets.data, b.nextContributions.data, int(b.histogramBins), int(b.sums.size), b.error.data);
         checkCuda(cudaGetLastError(), "fractional contribution write kernel launch");
       }
       if( stagedContributionCount ){
@@ -1161,8 +1215,8 @@ void Backends::CudaDeviceContext::propagateImpl(const PropagationInputs& inputs_
         thrust::stable_sort(thrust::cuda::par.on(stream), b.sortedContributions.data,
             b.sortedContributions.data + stagedContributionCount, ContributionLess{});
       }
-      findContributionOffsets<<<gridSize(b.sums.size + 1), blockSize, 0, stream>>>(
-          b.sortedContributions.data, stagedContributionCount, b.binOffsets.data, b.sums.size);
+      findContributionOffsets<<<gridSize(momentCount + 1), blockSize, 0, stream>>>(
+          b.sortedContributions.data, stagedContributionCount, b.binOffsets.data, momentCount);
       checkCuda(cudaGetLastError(), "fractional histogram index kernel launch");
     }
     else if( updateState ){
@@ -1170,21 +1224,23 @@ void Backends::CudaDeviceContext::propagateImpl(const PropagationInputs& inputs_
         thrust::stable_sort_by_key(thrust::cuda::par.on(stream), b.histogramKeys.data,
             b.histogramKeys.data + b.events.size, b.binEvents.data);
       }
-      findBinOffsets<<<gridSize(b.sums.size + 1), blockSize, 0, stream>>>(
-          b.histogramKeys.data, b.events.size, b.binOffsets.data, b.sums.size);
+      findBinOffsets<<<gridSize(momentCount + 1), blockSize, 0, stream>>>(
+          b.histogramKeys.data, b.events.size, b.binOffsets.data, momentCount);
       checkCuda(cudaGetLastError(), "dynamic histogram index kernel launch");
     }
     record(5);
-    if( rebuildHistograms and b.sums.size ){
-      const auto blocks = static_cast<unsigned int>(std::min<std::size_t>(b.sums.size, 65535));
+    if( rebuildHistograms and momentCount ){
+      auto* sums = b.additive.empty() ? b.sums.data : b.additiveSums.data;
+      auto* squares = b.additive.empty() ? b.sumSquares.data : b.additiveSquares.data;
+      const auto blocks = static_cast<unsigned int>(std::min<std::size_t>(momentCount, 65535));
       if( b.hasSmoothedBinning ){
         reduceHistograms<true><<<blocks, blockSize, 0, stream>>>(b.binOffsets.data, nullptr,
-            b.sums.size, b.weights.data, b.sums.data, b.sumSquares.data, b.error.data, b.sortedContributions.data, 1);
+            momentCount, b.weights.data, sums, squares, b.error.data, b.sortedContributions.data, 1);
       }
       else{
         reduceHistograms<false><<<blocks, blockSize, 0, stream>>>(b.binOffsets.data, b.binEvents.data,
-            b.sums.size, b.weights.data, factorBins_ ? b.residualSums.data : b.sums.data,
-            factorBins_ ? b.residualSquares.data : b.sumSquares.data, b.error.data, nullptr, factorBins_ ? invalidBinFactorization : 1);
+            momentCount, b.weights.data, factorBins_ ? b.residualSums.data : sums,
+            factorBins_ ? b.residualSquares.data : squares, b.error.data, nullptr, factorBins_ ? invalidBinFactorization : 1);
       }
       checkCuda(cudaGetLastError(), "histogram kernel launch");
     }
@@ -1193,6 +1249,13 @@ void Backends::CudaDeviceContext::propagateImpl(const PropagationInputs& inputs_
           b.binFactors.data, b.responses.data, b.residualSums.data, b.residualSquares.data,
           b.sums.data, b.sumSquares.data, b.error.data);
       checkCuda(cudaGetLastError(), "bin factor application kernel launch");
+    }
+    if( updatePrediction and not b.additive.empty() ){
+      gatherAdditiveDestinations<<<(b.sums.size + blockSize - 1) / blockSize, blockSize, 0, stream>>>(
+          Backends::DeviceIndex(b.sums.size), b.additiveDestinationOffsets.data, b.additiveDestinationEdges.data,
+          b.additiveEdges.data, b.additiveCoefficients.data, b.additiveSums.data, b.additiveSquares.data,
+          b.sums.data, b.sumSquares.data);
+      checkCuda(cudaGetLastError(), "Additive RF destination kernel launch");
     }
     record(6);
     if( updatePrediction and b.likelihoodBins.size ){
@@ -1242,7 +1305,7 @@ void Backends::CudaDeviceContext::propagateImpl(const PropagationInputs& inputs_
     b.externalGenerations = b.currentExternalGenerations;
     b.cachePrimed = true;
     b.predictionFactored = factorBins_;
-    if( updatePrediction ){ b.fullWeightsValid = false; }
+    if( rebuildHistograms or (factorBins_ and updatePrediction) ){ b.fullWeightsValid = false; }
     auto elapsed = [&](std::size_t first_, std::size_t last_){
       float milliseconds = 0.;
       checkCuda(cudaEventElapsedTime(&milliseconds, _impl_->stages[first_], _impl_->stages[last_]), "CUDA stage timing");
@@ -1407,6 +1470,8 @@ Backends::BackendResourceUsage Backends::CudaDeviceContext::getResourceUsage() c
   const auto& b = *_impl_->buffers;
   usage.allocatedBytes = allocatedBufferBytes(
       b.likelihoodBins, b.likelihoodPartials, b.likelihoodTotal,
+      b.additiveEdges, b.additiveSourceOffsets, b.additiveDestinationOffsets, b.additiveDestinationEdges,
+      b.additiveCoefficients, b.additiveSums, b.additiveSquares, b.additiveAdjoints, b.additiveScales,
       b.formulaPrograms, b.formulaInstructions, b.formulaConstants, b.formulaInputs,
       b.compositePrograms, b.compositeInstances, b.compositeOutputRanges, b.compositeOutputs, b.compositeNodeData, b.compositeInstructions, b.compositeInputs, b.programScratchOffsets, b.programScratch,
       b.selectedEventGroups, b.events, b.dials, b.compactDialFields, b.compactDialPolicies, b.inputs, b.payloads, b.parameters,
@@ -1444,6 +1509,7 @@ void Backends::CudaDeviceContext::prepareGradient(const EngineView& view_) {
   auto& b = *_impl_->buffers;
   if( b.gradient ){ return; }
   const auto stream = _impl_->stream;
+  b.additive.validateGradient();
   CudaGradientModel model;
   model.build(view_);
   auto pending = std::make_unique<GradientBuffers>();
@@ -1465,6 +1531,10 @@ void Backends::CudaDeviceContext::prepareGradient(const EngineView& view_) {
   g.offsets.upload(model.parameterOffsets, stream); g.occurrences.upload(model.parameterOccurrences, stream);
   g.responses.allocate(model.directions.size()); g.scales.allocate(model.bins.size());
   g.contributions.allocate(model.contributionCount); g.total.allocate(model.work.parameters);
+  if( not b.additive.empty() ){
+    b.additiveScales.allocate(b.additive.sourceOffsets.size() - 1);
+    b.additiveAdjoints.allocate(b.additive.edges.size());
+  }
   checkCuda(cudaStreamSynchronize(stream), "gradient model upload");
   b.gradient = std::move(pending);
 }
@@ -1509,11 +1579,17 @@ std::vector<double> Backends::CudaDeviceContext::readGradient(const EngineView& 
   record(2);
   if( g.work.bins ) gradientBins<<<(g.work.bins+255)/256, 256, 0, stream>>>(
       g.bins.data, b.sums.data, b.sumSquares.data, g.scales.data, g.work.bins);
+  if( not b.additive.empty() ){
+    pullbackAdditiveSources<<<(b.additiveScales.size + blockSize - 1) / blockSize, blockSize, 0, stream>>>(
+        Backends::DeviceIndex(b.additiveScales.size), b.additiveSourceOffsets.data, b.additiveEdges.data,
+        b.additiveCoefficients.data, b.additiveSums.data, b.additiveSquares.data, g.scales.data,
+        b.additiveScales.data, b.additiveAdjoints.data);
+  }
   record(3);
   if( g.work.events ) gradientEvents<<<(g.work.events+255)/256, 256, 0, stream>>>(
       g.events.data, g.work, {g.indices.data,g.inputOffsets.data,g.eventOffsets.data,
         g.originalEvents.data,g.targets.data,g.variableDials.data,b.samples.data,b.samples.size,
-        b.bins.data,b.intervals.data,b.binningNodes.data,b.binningBounds.data,b.variables.data}, g.responses.data, g.scales.data, weights.data, g.contributions.data);
+        b.bins.data,b.intervals.data,b.binningNodes.data,b.binningBounds.data,b.variables.data,b.additiveScales.data}, g.responses.data, g.scales.data, weights.data, g.contributions.data);
   record(4);
   if( g.work.parameters ) gradientReduce<<<g.work.parameters, 128, 0, stream>>>(
       g.offsets.data, g.occurrences.data, g.contributions.data, g.total.data);
@@ -1521,6 +1597,8 @@ std::vector<double> Backends::CudaDeviceContext::readGradient(const EngineView& 
   checkCuda(cudaGetLastError(), "gradient kernel launch");
   std::vector<double> result;
   g.total.read(result, stream);
+  std::vector<double> additiveAdjoints;
+  b.additiveAdjoints.read(additiveAdjoints, stream);
   record(6);
   checkCuda(cudaStreamSynchronize(stream), "gradient readback completion");
   auto elapsed = [&](std::size_t first_, std::size_t last_){
@@ -1535,6 +1613,7 @@ std::vector<double> Backends::CudaDeviceContext::readGradient(const EngineView& 
   timing_.gradientReductionStageSeconds = elapsed(4,5);
   timing_.gradientReadbackSeconds = elapsed(5,6);
   timing_.gradientDeviceSeconds = elapsed(0,6);
+  b.additive.accumulateGradient(additiveAdjoints, result);
   for( double value : result ) if( !std::isfinite(value) ) throw std::runtime_error("CUDA: non-finite likelihood gradient.");
   g.resultParameters = b.previousParameters;
   g.resultProducerSlopes = producerSlopes_;

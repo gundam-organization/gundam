@@ -179,8 +179,7 @@ std::vector<Backends::CpuBackend::MomentGradient> Backends::CpuBackend::calculat
     DialInputBuffer input;
     input.setInputValues({0.});
     AdditiveResponseMigration migration;
-    std::vector<double> coefficientGradients, relativeGradients;
-    std::vector<double> yieldSlopes(parameterCount), diagonalGradients(parameterCount), diagonalSlopes(parameterCount);
+    std::vector<double> coefficientGradients, localGradient(parameterCount);
     for( auto i = begin; i < end; ++i ){
       const auto& cache = _additiveSourceCache_[i];
       // The forward response is identically zero on the inactive branch.
@@ -200,10 +199,7 @@ std::vector<Backends::CpuBackend::MomentGradient> Backends::CpuBackend::calculat
       const auto* responses = _additiveCurveResponses_.data() + cache.firstCurve;
       const auto* coefficients = _additiveCoefficients_.data() + cache.firstCoefficient;
       migration.evaluate(*source, responses, parameterCount);
-      const auto scratchSize = migration.uByDestination.size();
-      coefficientGradients.resize(scratchSize);
-      relativeGradients.resize(scratchSize);
-      double yieldGradient{0.};
+      coefficientGradients.resize(source->destinations.size());
       auto& scales = sourceScales[i];
       for( std::size_t j = 0; j < source->destinations.size(); ++j ){
         const int destination = source->destinations[j];
@@ -212,18 +208,7 @@ std::vector<Backends::CpuBackend::MomentGradient> Backends::CpuBackend::calculat
         const double prediction = predictionScales_[bin], uncertainty = uncertaintyScales_[bin];
         scales.sum += prediction * M;
         scales.varianceTwice += uncertainty * M * M;
-        const double dM = prediction * W + uncertainty * M * varianceW;
-        coefficientGradients[destination] = dM;
-        yieldGradient += dM * (migration.uByDestination[destination] / migration.sumU);
-      }
-      const double migrationScale = migration.Y / migration.sumU;
-      for( int destination : source->destinations ){
-        relativeGradients[destination] = migration.uByDestination[destination] > 0.
-            ? migrationScale * (coefficientGradients[destination] - yieldGradient) : 0.;
-      }
-      for( int p : source->parameterIndices ){
-        yieldSlopes[p] = yieldGradient * migration.Y / migration.sumRByParameter[p];
-        diagonalGradients[p] = diagonalSlopes[p] = 0.;
+        coefficientGradients[j] = prediction * W + uncertainty * M * varianceW;
       }
       for( std::size_t j = 0; j < source->curves.size(); ++j ){
         const auto& curve = source->curves[j];
@@ -233,21 +218,10 @@ std::vector<Backends::CpuBackend::MomentGradient> Backends::CpuBackend::calculat
           input.getInputBuffer()[0] = values[p];
           slopes[j] = curve.dial->evalGradient(input, 0);
         }
-        double derivative = yieldSlopes[p];
-        if( curve.destination == source->origin ){ diagonalSlopes[p] = slopes[j]; }
-        else{
-          const double denominator = migration.diagonalRByParameter[p] + AdditiveResponseMigration::epsilon;
-          const double relative = relativeGradients[curve.destination] / denominator;
-          derivative += relative;
-          diagonalGradients[p] -= relative * responses[j] / denominator;
-        }
-        partial[model.additiveResponseParameters[p]] += derivative * slopes[j];
       }
-      for( int p : source->parameterIndices ){
-        if( migration.diagonalRByParameter[p] > 0. ){
-          partial[model.additiveResponseParameters[p]] += diagonalGradients[p] * diagonalSlopes[p];
-        }
-      }
+      for( int p : source->parameterIndices ){ localGradient[p] = 0.; }
+      migration.accumulateGradient(*source, responses, slopes, coefficientGradients.data(), localGradient.data());
+      for( int p : source->parameterIndices ){ partial[model.additiveResponseParameters[p]] += localGradient[p]; }
     }
   });
   _lastAdditiveGradientParameterValues_ = std::move(values);

@@ -19,6 +19,7 @@ namespace Backends::CudaGradient {
     const CudaBinningNode* nodes;
     const CudaBinningBound* bounds;
     const double* variables;
+    const GradientSemantics::DialEvaluation<double>* sourceScales;
   };
 
   // value = LLH adjoint of the event weight; slope = LLH adjoint of
@@ -89,7 +90,11 @@ namespace Backends::CudaGradient {
     const auto observableOffset = offset;
     double scale = 0.;
     if( !(work_.useCap && prefix > work_.cap) ){
-      if( smoothed ) scale = binAdjoints(view_,original,*sample,std::size_t(-1),weight,scales_).value;
+      if( original.additiveResponseSource >= 0 ){
+        const auto sourceScale = view_.sourceScales[original.additiveResponseSource];
+        scale = sourceScale.value + weight*sourceScale.derivative;
+      }
+      else if( smoothed ) scale = binAdjoints(view_,original,*sample,std::size_t(-1),weight,scales_).value;
       else if( event_.bin < work_.bins ) scale = scales_[event_.bin].value+weight*scales_[event_.bin].derivative;
       scale *= event_.base;
     }

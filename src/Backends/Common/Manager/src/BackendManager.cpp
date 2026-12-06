@@ -394,9 +394,7 @@ void Backends::BackendManager::activateImpl(const std::string& name_, const Conf
   auto found = std::find_if(_availableBackendList_.begin(), _availableBackendList_.end(),
                             [&](const auto& entry_){ return entry_.name == name_; });
   LogThrowIf(found == _availableBackendList_.end(), "Backend is not available in this build: " << name_);
-  if( _likelihoodInterfacePtr_ != nullptr and _likelihoodInterfacePtr_->getModelPropagator().hasAdditiveResponse() ){
-    LogThrowIf(name_ != "CPU", "Additive RF requires the CPU backend.");
-  }
+
   // Validate overrides before releasing the active backend. Configuration never allocates device buffers.
   const auto config = config_ == nullptr ? found->config : *config_;
   LogNotice << "Initializing " << name_ << " backend..." << std::endl;

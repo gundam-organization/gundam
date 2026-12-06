@@ -16,7 +16,7 @@ namespace Backends {
   template<typename S> struct GradientWork {
     DeviceIndex events{}, dials{}, bins{}, parameters{};
     S cap{};
-    DeviceIndex useCap{}, reserved{};
+    DeviceIndex useCap{}, additiveSourceOffset{};
   };
 #ifndef __METAL_VERSION__
   static_assert(sizeof(GradientDial<double>) == 64);

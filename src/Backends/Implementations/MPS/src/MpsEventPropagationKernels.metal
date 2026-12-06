@@ -224,8 +224,10 @@ void rebin_event(
   if( !sample.isDynamic && !sample.isSmoothed ){
     if( !control.firstPropagation ){ return; }
     hardBins[gid] = event.fixedBin;
-    eventCounts[gid] = event.fixedBin >= 0 ? 1 : 0;
-    if( event.fixedBin >= 0 ){ contributions[event.firstContribution] = {gid, int(sample.binOffset) + event.fixedBin, 1}; }
+    const int momentBin = event.additiveBin >= 0 ? event.additiveBin
+        : (event.fixedBin >= 0 ? int(sample.binOffset) + event.fixedBin : -1);
+    eventCounts[gid] = momentBin >= 0 ? 1 : 0;
+    if( momentBin >= 0 ){ contributions[event.firstContribution] = {gid, momentBin, 1}; }
     outcome.rebuild = 1;
     return;
   }

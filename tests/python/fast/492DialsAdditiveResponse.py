@@ -332,17 +332,6 @@ def test_cpu_backend(path, dial_type, likelihood_type):
         for actual, wanted in zip(evaluate(point), expected, strict=True):
             assert math.isclose(actual, wanted, rel_tol=1e-12, abs_tol=1e-12), (dial_type, point, actual, wanted)
 
-    for name in manager.getAvailableBackendNames():
-        if name == "CPU":
-            continue
-        try:
-            manager.activate(name)
-        except RuntimeError as error:
-            assert "Additive RF requires the CPU backend" in str(error), error
-        else:
-            raise AssertionError(f"Backend {name} accepted Additive RF")
-        assert manager.getActiveBackendName() == "CPU"
-
     manager.deactivateBackend()
     assert not manager.hasBackend()
     assert evaluate(points[0]) == reference[0]

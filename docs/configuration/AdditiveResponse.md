@@ -70,6 +70,8 @@ The standard propagator updates independent source groups in parallel when migra
 
 The CPU backend (`--backend CPU`) uses the same curves and migration coefficients. It accumulates the sum of weights and the sum of squared weights per source in the parallel histogram pass, then combines migration contributions before evaluating the likelihood. With static binning and unchanged event weights, it reuses the source sums. It reevaluates only the curves whose parameters changed. Set `useAnalyticGradient: true` in `minimizerConfig` to differentiate both migration coefficients and event weights. The gradient includes the propagated MC variance when the likelihood depends on it. At a clipping boundary, the migration derivative uses the same inactive branch as the standard propagator.
 
+The MPS and CUDA backends also support propagation and analytic gradients. The host evaluates the Additive RF curves and prepares the sparse migration coefficients. The GPU reduces source moments, applies the migration to the prediction and propagates the likelihood adjoints back to the event weights. Only the coefficient adjoints are returned to the host for the direct Additive RF parameter derivatives. MPS uses shared buffers for these coefficient exchanges, while CUDA explicitly transfers the coefficients and adjoints.
+
 ### Example
 
 Suppose a source group of weight 5 starts in bin A. At the current parameter value the response to A is 0.7 and the response to B is 0.2. Then $Y=0.9$, $u_A=1$, and $u_B=0.2/(0.7+10^{-4})$. About 3.5 stays in A, 1 moves to B, and 0.5 is lost from acceptance. If a separate group of weight 2 in A has no loaded curves, the final bin contents are about 5.5 in A and 1 in B.

@@ -1,4 +1,5 @@
 #include "DevicePropagationModel.h"
+#include "DeviceAdditiveResponse.h"
 #include "DialProgramValidation.h"
 #include "ResponseSmoothingPacking.h"
 #include "Semantics/BackendDialSemantics.h"
@@ -97,7 +98,8 @@ namespace {
 void Backends::DevicePropagationModel::build(
     const PropagationView& model_, const std::function<void(Section)>& emit_) {
   *this = DevicePropagationModel();
-  histogramBins = index(std::size_t(model_.totalBins) + model_.samples.size());
+  const auto sourceOffset = std::size_t(model_.totalBins) + model_.samples.size();
+  histogramBins = index(DeviceAdditiveResponse::momentCount(model_, sourceOffset));
   const auto emit = [&](Section section_){ if( emit_ ){ emit_(section_); } };
   validateCompositePrograms(model_);
   auto outputs = packCompositeOutputs(model_);
@@ -372,11 +374,16 @@ void Backends::DevicePropagationModel::build(
 
   events.reserve(model_.events.size());
   for( const auto& event : model_.events ){
+    if( event.additiveResponseSource >= 0 and
+        std::size_t(event.additiveResponseSource) >= model_.additiveResponseSources.size() ){
+      throw std::runtime_error("Invalid Metal Additive RF source index.");
+    }
     std::size_t sample = event.samplePosition < model_.samples.size() ? event.samplePosition : model_.samples.size();
     std::size_t capacity = sample < capacities.size() ? capacities[sample] : 1;
     DevicePropagationEvent packed{index(model_.eventWeights.at(event.resultIndex).firstDial), index(model_.eventWeights.at(event.resultIndex).dialCount), index(event.firstVariable),
       index(event.variableCount), index(event.firstVariableResponse), index(event.variableResponseCount), index(sample),
       contributionCapacity, index(capacity), sample == model_.samples.size() ? event.globalBinIndex : event.binIndex,
+      event.additiveResponseSource < 0 ? -1 : int(sourceOffset) + event.additiveResponseSource,
       scalar(model_.eventWeights.at(event.resultIndex).baseWeight)};
     contributionCapacity = index(std::size_t(contributionCapacity) + capacity);
     // Device outputs are indexed consistently with resultIndex on every backend.

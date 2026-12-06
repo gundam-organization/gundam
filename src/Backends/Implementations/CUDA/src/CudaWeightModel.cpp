@@ -1,5 +1,6 @@
 #include "CudaWeightModel.h"
 #include "CudaBinning.h"
+#include "DeviceAdditiveResponse.h"
 #include "DialDependencyGroups.h"
 #include "DialProgramValidation.h"
 #include "HistogramEventIndex.h"
@@ -390,16 +391,20 @@ Backends::CudaWeightModel Backends::makeCudaWeightModel(const EngineView& view_,
       require(variableRanges[i - 1].second <= variableRanges[i].first, "event observable ranges overlap.");
     }
   }
-  out.binOffsets.assign(std::size_t(model.totalBins) + 1, 0);
+  const auto sourceOffset = std::size_t(model.totalBins) + (out.hasSmoothedBinning ? model.samples.size() : 0);
+  const auto momentCount = DeviceAdditiveResponse::momentCount(model, sourceOffset);
+  const auto momentBin = [&](const EventView& event_){ return DeviceAdditiveResponse::momentBin(event_, int(sourceOffset)); };
+  out.binOffsets.assign(std::size_t(momentCount) + 1, 0);
   std::vector<bool> seen(model.events.size(), false);
   for( const auto& event : model.events ){
     require(event.resultIndex < seen.size() and not seen[event.resultIndex], "event result slots must be a permutation.");
     seen[event.resultIndex] = true;
     require(event.globalBinIndex < model.totalBins, "event global bin is out of range.");
-    if( event.globalBinIndex >= 0 ){ ++out.binOffsets[std::size_t(event.globalBinIndex) + 1]; }
+    const int bin = momentBin(event);
+    if( bin >= 0 ){ ++out.binOffsets.at(std::size_t(bin) + 1); }
   }
-  buildHistogramEventIndex(model.events, out.binOffsets, out.binEvents);
-  if( factorBins_ and not out.hasEventState ){
+  buildHistogramEventIndex(model.events, out.binOffsets, out.binEvents, momentBin);
+  if( factorBins_ and not out.hasEventState and model.additiveResponseSources.empty() ){
     out.binFactors = findBinFactors(model, model.totalBins, [](const EventView& event_){
       return event_.globalBinIndex < 0 ? std::size_t(-1) : std::size_t(event_.globalBinIndex);
     }, [&](std::uint32_t dial_){ return canFactorWeightDial(model.dials[dial_]); });

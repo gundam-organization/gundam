@@ -41,6 +41,8 @@ file(READ ${BACKENDS_SOURCE_DIR}/Common/Model/include/LikelihoodTypes.h MPS_LIKE
 file(READ ${BACKENDS_SOURCE_DIR}/Common/Execution/include/Semantics/BackendLikelihood.h MPS_LIKELIHOOD_SEMANTICS)
 file(READ ${CMAKE_CURRENT_SOURCE_DIR}/src/MpsLikelihood.metal MPS_LIKELIHOOD_KERNELS)
 foreach(GRADIENT_FILE
+    ${BACKENDS_SOURCE_DIR}/Common/Execution/include/Semantics/BackendAdditiveResponse.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/MpsAdditiveResponse.metal
     ${BACKENDS_SOURCE_DIR}/Common/Formula/include/DeviceMath/SharedFormulaGradientOperations.h
     ${BACKENDS_SOURCE_DIR}/Common/Model/include/GradientTypes.h
     ${BACKENDS_SOURCE_DIR}/Common/Execution/include/Semantics/BackendDeviceGradient.h
@@ -51,6 +53,8 @@ foreach(GRADIENT_FILE
 endforeach()
 file(READ ${BACKENDS_SOURCE_DIR}/Common/Model/include/GradientTypes.h MPS_GRADIENT_TYPES)
 file(READ ${BACKENDS_SOURCE_DIR}/Common/Execution/include/Semantics/BackendDeviceGradient.h MPS_GRADIENT_SEMANTICS)
+file(READ ${BACKENDS_SOURCE_DIR}/Common/Execution/include/Semantics/BackendAdditiveResponse.h MPS_ADDITIVE_SEMANTICS)
+file(READ ${CMAKE_CURRENT_SOURCE_DIR}/src/MpsAdditiveResponse.metal MPS_ADDITIVE_KERNELS)
 file(READ ${CMAKE_CURRENT_SOURCE_DIR}/src/MpsGradient.metal MPS_GRADIENT_KERNELS)
 file(READ ${CMAKE_CURRENT_SOURCE_DIR}/include/MpsGradientTypes.h MPS_GRADIENT_INPUT_TYPES)
 file(READ ${CMAKE_CURRENT_SOURCE_DIR}/src/MpsDialGradient.metal MPS_DIAL_GRADIENT)

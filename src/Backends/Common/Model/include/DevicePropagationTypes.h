@@ -102,7 +102,7 @@ namespace Backends {
   struct DevicePropagationEvent {
     DeviceIndex firstDial, dialCount, firstVariable, variableCount, firstResponse, responseCount;
     DeviceIndex sample, firstContribution, contributionCapacity;
-    int fixedBin;
+    int fixedBin, additiveBin;
     ObservableScalar baseWeight;
   };
   struct DeviceBinningSample {
@@ -119,6 +119,7 @@ namespace Backends {
   };
   struct DeviceBinningNode { DeviceIndex firstBounds, firstBin, binCount, skip; };
   struct DeviceBinningBounds { float lower, upper; };
+  struct DeviceAdditiveEdge { DeviceIndex source, destination; };
   struct DeviceBinContribution { DeviceIndex event; int binIndex; ObservableScalar fraction; };
   struct DeviceHistogramChunk { DeviceIndex begin, end; };
   struct DevicePropagationDialRange { DeviceIndex firstThread, firstDial, count; };

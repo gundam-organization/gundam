@@ -179,7 +179,9 @@ kernel void gradient_events(
     device const Backends::DeviceBinningBounds* bounds [[buffer(17)]],
     device const uint* nodeBins [[buffer(18)]],
     device const Backends::DeviceBinningBin* bins [[buffer(19)]],
-    device const Backends::DeviceBinningInterval* intervals [[buffer(20)]], uint i [[thread_position_in_grid]]) {
+    device const Backends::DeviceBinningInterval* intervals [[buffer(20)]],
+    device const Backends::GradientSemantics::DialEvaluation<Backends::ObservableScalar>* sourceScales [[buffer(21)]],
+    uint i [[thread_position_in_grid]]) {
   using namespace Backends;
   using namespace MpsGradient;
   if( i >= work.events ) return;
@@ -196,7 +198,11 @@ kernel void gradient_events(
   uint observableOffset = offset;
   S scale(0);
   if( !(work.useCap && prefix > work.cap) ){
-    for( uint j = 0; j < counts[event.result]; ++j ){
+    if( propagated.additiveBin >= 0 ){
+      const auto source = sourceScales[uint(propagated.additiveBin) - work.additiveSourceOffset];
+      scale = source.value + weight*source.derivative;
+    }
+    else for( uint j = 0; j < counts[event.result]; ++j ){
       auto row = contributions[propagated.firstContribution+j];
       if( row.binIndex < 0 || uint(row.binIndex) >= work.bins ) continue;
       auto bin = scales[uint(row.binIndex)];
