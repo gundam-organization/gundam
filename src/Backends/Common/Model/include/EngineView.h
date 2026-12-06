@@ -8,7 +8,10 @@
 
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <vector>
+
+struct AdditiveResponseSource;
 
 namespace Backends {
 
@@ -19,6 +22,7 @@ namespace Backends {
     int sampleIndex{-1};
     int binIndex{-1};
     int globalBinIndex{-1};
+    int additiveResponseSource{-1}; // Uses the alignment slot before resultIndex.
     std::size_t resultIndex{0};
     std::size_t samplePosition{std::size_t(-1)};
     std::size_t firstVariable{0};
@@ -53,6 +57,11 @@ namespace Backends {
     std::size_t outputCount;
   };
 
+  struct AdditiveResponseSourceView {
+    std::shared_ptr<const AdditiveResponseSource> source;
+    int binOffset;
+  };
+
   struct PropagationView {
     std::vector<EventView> events{};
     // Hot reweight data, indexed by EventView::resultIndex. Stored only once.
@@ -74,6 +83,10 @@ namespace Backends {
     std::vector<BackendTableTerm> tableTerms{};
     std::vector<ExternalWeightBlockDescriptor> externalWeightBlocks{};
     std::vector<SampleView> samples{};
+    std::vector<AdditiveResponseSourceView> additiveResponseSources{};
+    // Indexed in the Additive RF configuration order.
+    std::vector<std::size_t> additiveResponseParameters{};
+    bool hasAdditiveResponse{false};
     std::size_t parameterCount{0};
     std::size_t variableInputBufferCount{0};
     int totalBins{0};
@@ -109,6 +122,9 @@ namespace Backends {
       tableTerms.clear();
       externalWeightBlocks.clear();
       samples.clear();
+      additiveResponseSources.clear();
+      additiveResponseParameters.clear();
+      hasAdditiveResponse = false;
       parameterCount = 0;
       variableInputBufferCount = 0;
       totalBins = 0;

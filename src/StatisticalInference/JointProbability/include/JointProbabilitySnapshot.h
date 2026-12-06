@@ -13,6 +13,7 @@ namespace JointProbability {
     bool throwIfInfLlh{true};
     double fractionalErrorLimit{1.e150};
     double expectedValueMinimum{-1.};
+    double zeroDataTolerance{0.};
     std::vector<double> nominalVariances{};
   };
   JointProbabilitySnapshot snapshotJointProbability(const JointProbabilityBase& probability_, const SamplePair& sample_);

@@ -18,6 +18,7 @@ namespace JointProbability{
 
   public:
     [[nodiscard]] std::string getType() const override { return "PoissonLogLikelihood"; }
+    [[nodiscard]] double getZeroDataTolerance() const { return _zeroDataTolerance_; }
     [[nodiscard]] bool hasAnalyticBinGradient() const override { return true; }
     [[nodiscard]] double evalPredictionGradient(double data_, double pred_, double err_, int bin_) const override {
       if( pred_ <= 0 ){ return 0.; }

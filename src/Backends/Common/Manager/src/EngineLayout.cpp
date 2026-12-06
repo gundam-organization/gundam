@@ -320,6 +320,28 @@ namespace {
     for( std::size_t i = 0; i < bindings_.parameters.size(); ++i ){
       parameterIndexMap.emplace(bindings_.parameters[i].parameter, i);
     }
+    const auto& additive = likelihoodInterface_.getModelPropagator().getAdditiveResponse();
+    propagation.hasAdditiveResponse = additive.isEnabled();
+    std::vector<std::vector<int>> additiveSourceIndices;
+    if( additive.isEnabled() ){
+      for( const auto* parameter : additive.getParameters() ){
+        const auto [position, inserted] = parameterIndexMap.try_emplace(parameter, bindings_.parameters.size());
+        if( inserted ){ bindings_.parameters.push_back({const_cast<Parameter*>(parameter)}); }
+        propagation.additiveResponseParameters.push_back(position->second);
+      }
+      additiveSourceIndices.resize(propagation.samples.size());
+      for( std::size_t i = 0; i < propagation.samples.size(); ++i ){
+        const auto& sample = propagation.samples[i];
+        auto& indices = additiveSourceIndices[i];
+        additive.visitBoundSources(sample.sampleIndex, [&](int yieldIndex_, auto source_){
+          if( std::size_t(yieldIndex_) >= indices.size() ){ indices.resize(std::size_t(yieldIndex_) + 1); }
+          LogThrowIf(propagation.additiveResponseSources.size() >= std::size_t(std::numeric_limits<int>::max()),
+                     "Too many Additive RF sources for EngineView indices.");
+          indices[yieldIndex_] = int(propagation.additiveResponseSources.size());
+          propagation.additiveResponseSources.push_back({std::move(source_), sample.binOffset});
+        });
+      }
+    }
     std::unordered_map<const DialInterface*, std::uint32_t> dialIndexMap{};
     // Count the flat buffers before filling them. Reuse this map during
     // compilation, preserving the first-encounter order of the dial indices.
@@ -404,6 +426,10 @@ namespace {
       eventRef.samplePosition = samplePositionMap.at(eventRef.sampleIndex);
       const auto& sample = propagation.samples.at(eventRef.samplePosition);
       eventRef.globalBinIndex = eventRef.binIndex < 0 ? -1 : sample.binOffset + eventRef.binIndex;
+      const int sourceIndex = cacheEntry.event->getIndices().additiveResponseSource;
+      if( additive.isEnabled() and sourceIndex >= 0 ){
+        eventRef.additiveResponseSource = additiveSourceIndices[eventRef.samplePosition].at(sourceIndex);
+      }
       weightRef.baseWeight = cacheEntry.event->getWeights().base;
       weightRef.firstDial = propagation.eventDialIndices.size();
 
@@ -695,6 +721,7 @@ namespace {
       options.throwIfInfLlh = snapshot.throwIfInfLlh;
       options.fractionalErrorLimit = snapshot.fractionalErrorLimit;
       options.expectedValueMinimum = snapshot.expectedValueMinimum;
+      options.zeroDataTolerance = snapshot.zeroDataTolerance;
       sampleRef.nominalVariances = snapshot.nominalVariances;
       sampleRef.evalBin = [jointProbability, samplePair](double data_, double pred_, double err_, int bin_){
         return jointProbability->evalWithPrediction(samplePair, data_, pred_, err_, bin_);

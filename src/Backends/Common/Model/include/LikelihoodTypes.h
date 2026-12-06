@@ -38,6 +38,7 @@ namespace Backends {
     Scalar fractionalErrorLimit{};
     Scalar expectedValueMinimum{};
     LikelihoodIndex lsqPoissonianApproximation{0};
+    Scalar zeroDataTolerance{};
   };
   template<typename Scalar> struct LikelihoodBin {
     LikelihoodIndex globalBin{0};

@@ -54,7 +54,7 @@ Backends::BackendCapabilities Backends::CpuBackend::getCapabilities() const {
   out.supportsEventWeights = true;
   out.supportsHistograms = true;
   out.supportsLikelihood = true;
-  out.supportsLikelihoodGradient = true;
+  out.supportsLikelihoodGradient = not _engineView_->propagation.hasAdditiveResponse;
   out.supportsDynamicBinning = true;
   out.supportsObservableTransforms = true;
   out.deviceName = "host";
@@ -85,6 +85,7 @@ void Backends::CpuBackend::buildImpl(std::shared_ptr<const EngineView> engineVie
   LogThrowIf(_engineView_->propagation.eventWeights.size() != _engineView_->propagation.events.size(),
              "CpuBackend event weight layout size mismatch.");
   _lastResult_ = Result();
+  _additiveYields_ = std::vector<AdditiveYield>(_engineView_->propagation.additiveResponseSources.size());
   LogInfo << "Preparing CPU execution programs and dial-response caches..." << std::endl;
   initializeThreads();
   if( nativePrograms_ != nullptr ){
@@ -274,7 +275,7 @@ Backends::PropagationToken Backends::CpuBackend::requestPropagation(const Propag
   }
 
   if( not factored ){
-    calculateHistograms(_lastResult_);
+    calculateHistograms(_lastResult_, inputs_);
     _lastTiming_.histogramStageSeconds += _histogramStageTimer_.eval().count();
   }
   _lastResult_.status.histograms = OutputState::ReadyOnDevice;
@@ -874,6 +875,9 @@ void Backends::CpuBackend::initializeWeightExecution() {
   // Every result slot is populated directly by the hot descriptor array.
   for( const auto& event : model.events ){
     LogThrowIf(event.resultIndex >= model.eventWeights.size(), "Invalid CPU event result index.");
+    LogThrowIf(event.additiveResponseSource >= 0 and
+               std::size_t(event.additiveResponseSource) >= model.additiveResponseSources.size(),
+               "Invalid CPU Additive RF source index.");
   }
   for( auto dial : model.eventDialIndices ){
     LogThrowIf(dial >= model.dials.size(), "Invalid CPU event dial index.");
@@ -913,7 +917,8 @@ void Backends::CpuBackend::initializeBinFactorization() {
   _residualSums_.clear();
   _residualSquares_.clear();
   _binFactorExternalDials_.clear();
-  if( not _enableBinFactorization_ ){ return; }
+  // Factors extracted from a reco bin do not apply to incoming migrations.
+  if( not _enableBinFactorization_ or not model.additiveResponseSources.empty() ){ return; }
   _binFactors_ = findBinFactors(model, model.totalBins, [](const EventView& event_){
     return event_.globalBinIndex < 0 ? std::size_t(-1) : std::size_t(event_.globalBinIndex);
   }, [&](std::uint32_t index_){
@@ -966,7 +971,7 @@ bool Backends::CpuBackend::calculateFactoredHistograms(const PropagationInputs& 
           });
       calculateEventWeights(_lastResult_, inputs_);
     }
-    calculateHistograms(_lastResult_);
+    calculateHistograms(_lastResult_, inputs_);
     _lastTiming_.histogramStageSeconds += _histogramStageTimer_.eval().count();
     _residualSums_.swap(_lastResult_.histSums);
     _residualSquares_.swap(_lastResult_.histSumSquares);
@@ -1143,7 +1148,7 @@ void Backends::CpuBackend::calculateEventWeightsKernel(int iThread_) {
   _weightWorkerStats_[iThread_] = stats;
 }
 
-void Backends::CpuBackend::calculateHistograms(Result& result_) {
+void Backends::CpuBackend::calculateHistograms(Result& result_, const PropagationInputs& inputs_) {
   auto timerScope = _histogramStageTimer_.scopeTime();
 
   const auto& propagation = _engineView_->propagation;
@@ -1177,6 +1182,7 @@ void Backends::CpuBackend::calculateHistograms(Result& result_) {
       result_.outsideSumSquares[iSample] += _threadHistogramSumSquares_[iThread][propagation.totalBins + iSample];
     }
   }
+  if( not propagation.additiveResponseSources.empty() ){ applyAdditiveResponse(result_, inputs_.parameters); }
 }
 
 void Backends::CpuBackend::calculateHistogramsThread(int iThread_) {
@@ -1189,7 +1195,7 @@ void Backends::CpuBackend::calculateHistogramsThread(int iThread_) {
   if( not _requiresEventBinning_ ){
     for( std::size_t iEvent = bounds.beginIndex; iEvent < bounds.endIndex; ++iEvent ){
       const auto& event = propagation.events[iEvent];
-      if( event.globalBinIndex < 0 ){ continue; }
+      if( event.globalBinIndex < 0 or event.additiveResponseSource >= 0 ){ continue; }
       const double weight = _activeResult_->eventWeights[event.resultIndex];
       histSums[event.globalBinIndex] += weight;
       histSumSquares[event.globalBinIndex] += weight * weight;
@@ -1198,6 +1204,7 @@ void Backends::CpuBackend::calculateHistogramsThread(int iThread_) {
   }
   for( std::size_t iEvent = bounds.beginIndex ; iEvent < bounds.endIndex ; iEvent++ ){
     const auto& event = propagation.events[iEvent];
+    if( event.additiveResponseSource >= 0 ){ continue; }
     const double weight = _activeResult_->eventWeights[event.resultIndex];
     if( event.samplePosition < propagation.samples.size() ){
       const auto& sample = propagation.samples[event.samplePosition];

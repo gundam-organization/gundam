@@ -188,8 +188,10 @@ namespace Backends::LikelihoodSemantics {
       return evaluateLiteGaussian<Math>(data_, pred_, err_);
     if( options_.kind == LikelihoodKind::BarlowBeestonLitePoisson )
       return evaluateLitePoisson<Math>(data_, pred_, err_);
-    if( options_.kind == LikelihoodKind::Poisson )
-      return {0, pred_ <= S(0) ? S(0) : (data_ <= S(0) ? S(2) : S(2)*(S(1)-data_/pred_)), 0};
+    if( options_.kind == LikelihoodKind::Poisson ){
+      if( pred_ <= S(0) ){ return {}; }
+      return {0, data_ <= options_.zeroDataTolerance ? S(2) : S(2)*(S(1)-data_/pred_), 0};
+    }
     if( options_.kind == LikelihoodKind::LeastSquares ) {
       const S scale = options_.lsqPoissonianApproximation && data_ > S(1) ? S(0.5)*data_ : S(1);
       return {S((pred_-data_)*(pred_-data_)/scale), S(2)*(pred_-data_)/scale, 0};
@@ -215,8 +217,10 @@ namespace Backends::LikelihoodSemantics {
       return evaluateGradient<Math>(data_, pred_, S(0), options_).value;
     }
     if( options_.kind == LikelihoodKind::Poisson ){
+      const bool zeroData = data_ <= options_.zeroDataTolerance;
+      if( pred_ == S(0) && zeroData ){ return S(0); }
       if( pred_ <= S(0) ){ return Math::infinity(); }
-      if( data_ <= S(0) ){ return S(2) * pred_; }
+      if( zeroData ){ return S(2) * pred_; }
       const S residual = (pred_ - data_) / data_;
       if( absolute(residual) < S(1)/S(100) ){
         // Algebraically identical deviance; avoid cancellation at the minimum

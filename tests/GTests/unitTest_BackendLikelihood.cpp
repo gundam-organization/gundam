@@ -43,6 +43,7 @@ namespace {
     out.throwIfInfLlh = snapshot.throwIfInfLlh;
     out.fractionalErrorLimit = snapshot.fractionalErrorLimit;
     out.expectedValueMinimum = snapshot.expectedValueMinimum;
+    out.zeroDataTolerance = snapshot.zeroDataTolerance;
     return out;
   }
   void same(double actual_, double expected_) {
@@ -66,11 +67,15 @@ TEST(BackendLikelihood, DoubleMathPreservesBinary64LimitsAndSpecialValues) {
 }
 
 TEST(BackendLikelihood, PoissonMatchesUntouchedReferenceIncludingEmptyAndNegativeBins) {
-  auto ref = reference("PoissonLLH");
-  const auto config = options(*ref);
-  for( double data : {-1., 0., 1e-8, 1., 17., 1e8} ){
-    for( double pred : {-1., 0., 1e-8, 1., 17., 1e8} ){
-      same(LikelihoodSemantics::evaluate<Math>(data, pred, 99., config), ref->eval(data, pred, 0., 0));
+  for( double tolerance : {0., 1e-8} ){
+    auto ref = reference("PoissonLLH", {{"zeroDataTolerance", tolerance}});
+    const auto config = options(*ref);
+    for( double data : {-1., 0., 1e-8, 1., 17., 1e8} ){
+      for( double pred : {-1., 0., 1e-8, 1., 17., 1e8} ){
+        same(LikelihoodSemantics::evaluate<Math>(data, pred, 99., config), ref->eval(data, pred, 0., 0));
+        same(LikelihoodSemantics::evaluateGradient<Math>(data, pred, 0., config).predictionGradient,
+             ref->evalPredictionGradient(data, pred, 0., 0));
+      }
     }
   }
 }
