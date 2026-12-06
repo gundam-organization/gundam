@@ -19,6 +19,7 @@
 #include <atomic>
 #include <cstdint>
 #include <exception>
+#include <limits>
 #include <memory>
 #include <vector>
 
@@ -124,10 +125,20 @@ ENUM_FIELD( Indexed )
     void initializeAdditiveResponse();
     [[nodiscard]] bool additiveParametersUnchanged(const ParameterSnapshot& parameters_) const;
     void applyAdditiveResponse(Result& result_, const ParameterSnapshot& parameters_);
+    [[nodiscard]] std::pair<std::size_t, std::size_t> additiveSourceRange(int thread_) const;
+    void validateAdditiveGradient() const;
+    struct MomentGradient {
+      double sum{0.};
+      double varianceTwice{0.};
+    };
+    [[nodiscard]] std::vector<MomentGradient> calculateAdditiveGradient(
+        const std::vector<double>& predictionScales_, const std::vector<double>& uncertaintyScales_,
+        std::vector<std::vector<double>>& partials_);
     bool calculateFactoredHistograms(const PropagationInputs& inputs_);
     void ensureEventWeights() const;
     void calculateHistogramsThread(int iThread_);
     void calculateHistogramsFromEvents(Result& result_, const PropagationInputs& inputs_);
+    void updateScalarGradient();
     void calculateLikelihood(Result& result_);
 
     // Each worker writes its own scratch vectors and counters independently.
@@ -203,6 +214,13 @@ ENUM_FIELD( Indexed )
     std::vector<std::uint8_t> _externalGradientPublished_{};
     std::vector<double> _externalGradientResponses_{};
     std::vector<std::vector<double>> _externalDialGradients_{};
+    struct ScalarGradient {
+      double slope{0.};
+      std::uint32_t parameter{std::numeric_limits<std::uint32_t>::max()};
+    };
+    std::vector<ScalarGradient> _scalarGradients_{};
+    std::vector<std::uint32_t> _specialGradientDials_{};
+    std::vector<double> _lastScalarGradientParameterValues_{};
     std::vector<std::uint8_t> _isCachedDial_{};
     std::vector<CpuDialDescriptor> _compactDials_{};
     std::vector<std::uint8_t> _isCachedDialResponseValid_{};
@@ -215,6 +233,7 @@ ENUM_FIELD( Indexed )
     std::vector<AdditiveSourceCache> _additiveSourceCache_{};
     std::vector<double> _additiveCurveResponses_{}, _additiveCoefficients_{};
     std::vector<double> _lastAdditiveParameterValues_{};
+    std::vector<double> _additiveCurveSlopes_{}, _lastAdditiveGradientParameterValues_{};
     struct HistogramMoments {
       double sum{0.};
       double squares{0.};

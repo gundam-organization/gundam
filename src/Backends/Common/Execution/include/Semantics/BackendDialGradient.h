@@ -16,7 +16,7 @@ namespace Backends::Semantics {
   // Single parameter weight dials only. Callers validate the dial type.
   GUNDAM_BACKEND_HOST_DEVICE inline double evalWeightDialGradient(
       const BackendDialDescriptor& dial_, const BackendDialInputDescriptor& input_,
-      const double* payload_, double rawInput_) {
+      const double* payload_, double rawInput_, const double* rawResponse_ = nullptr) {
     double inputGradient = 1.;
     if( input_.useMirror ){
       if( input_.mirrorRange <= 0. ){ return 0.; }
@@ -55,7 +55,7 @@ namespace Backends::Semantics {
     auto unclamped = dial_;
     unclamped.hasMinResponse = false;
     unclamped.hasMaxResponse = false;
-    const double response = evalDialResponseFromInput(unclamped, x, payload_);
+    const double response = rawResponse_ == nullptr ? evalDialResponseFromInput(unclamped, x, payload_) : *rawResponse_;
     const double slope = dialResponseSlope(dial_, response);
     return slope == 0. ? 0. : derivative * inputGradient * slope;
   }

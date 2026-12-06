@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 #include <vector>
 
 namespace {
@@ -269,13 +270,13 @@ namespace {
 void Backends::CpuBackend::validateLikelihoodGradient() const {
   LogThrowIf(not _isBuilt_, "CPU gradient requires a built backend.");
   const auto& model = _engineView_->propagation;
-  LogThrowIf(model.hasAdditiveResponse, "Analytic gradients for Additive RF are unavailable on the CPU backend.");
   LogThrowIf(not _compactDials_.empty()
           or (model.compositePrograms.empty() and not _nativePrograms_.compositeInstances.empty())
           or (model.formulaPrograms.empty() and not _nativePrograms_.formulaPrograms.empty()),
              "CPU gradient requires rebuilding the released dial programs.");
   if( _isGradientValidated_ ){ return; }
   validateGradientModel(*_engineView_);
+  validateAdditiveGradient();
   _isGradientValidated_ = true;
 }
 
@@ -300,58 +301,133 @@ std::vector<double> Backends::CpuBackend::getLikelihoodGradient(const Propagatio
       uncertaintyScales.at(bin) = sigma > 0. ? profile.uncertaintyGradient / sigma : 0.;
     }
   }
-  // Evaluate each unique dial derivative once; events retain only dial indices.
-  std::vector<double> responses(model.dials.size());
-  std::vector<std::vector<double>> derivatives(model.dials.size());
-  std::size_t externalPosition = 0;
-  for( std::size_t i = 0; i < model.dials.size(); ++i ){
-    const auto& dial = model.dials[i];
-    if( dial.type == BackendDialType::ExternalWeight or isTableDial(dial.type) ){
-      const auto position = externalPosition++;
-      responses[i] = _externalGradientResponses_.at(position);
-      LogThrowIf(not _externalGradientPublished_.at(position),
-                 "CPU external/table gradient is missing, non-finite or has invalid dimensions; publish it with propagation.");
-      derivatives[i] = _externalDialGradients_[position];
-      const double responseSlope = Semantics::dialResponseSlope(dial, responses[i]);
-      responses[i] = Semantics::clampDialResponse(dial, responses[i]);
-      for( std::size_t j = 0; j < dial.inputCount; ++j ){
-        const auto& input = model.dialInputs[dial.firstInput+j];
-        derivatives[i][j] = responseSlope == 0. ? 0. : derivatives[i][j] * responseSlope
-            * mirrorSlope(input, _lastParameterValues_[input.parameterIndex]);
-      }
-    }
-    else {
-      const auto* group = dial.type == BackendDialType::Composite ? getCompositeOutputGroup(dial.compositeProgram) : nullptr;
-      const auto* outputSlot = group == nullptr ? nullptr
-          : &model.compositeOutputSlots.at(group->firstSlot + i - group->firstDial);
-      auto result = dial.type == BackendDialType::Composite
-          ? compositeGradient(model, dial, _lastParameterValues_.data(), outputSlot)
-          : nodeGradient(model, dial, model.dialInputs.data()+dial.firstInput, _lastParameterValues_.data());
-      responses[i] = _isCachedDial_[i] ? _cachedDialResponses_[i] : result.value;
-      derivatives[i] = std::move(result.slopes);
-    }
-  }
   const auto threadCount = _threadPool_.getNbThreads();
   std::vector<std::vector<double>> partials(threadCount, std::vector<double>(model.parameterCount, 0.));
+  const auto sourceScales = calculateAdditiveGradient(predictionScales, uncertaintyScales, partials);
+  // The resident responses are already available for static additive models.
+  // Cache scalar derivatives by parameter; only the exceptional rows need
+  // separate storage (e.g. the external oscillation Jacobian).
+  const bool useScalarCache = not sourceScales.empty() and not _requiresEventBinning_
+      and _allWeightResponsesCached_ and model.parameterCount + model.dials.size() < std::numeric_limits<std::uint32_t>::max();
+  auto evaluateDial = [&](std::size_t i_, std::size_t& externalPosition_){
+    const auto& dial = model.dials[i_];
+    if( dial.type == BackendDialType::ExternalWeight or isTableDial(dial.type) ){
+      const auto position = externalPosition_++;
+      const double raw = _externalGradientResponses_.at(position);
+      LogThrowIf(not _externalGradientPublished_.at(position),
+                 "CPU external/table gradient is missing, non-finite or has invalid dimensions; publish it with propagation.");
+      DialGradient row{Semantics::clampDialResponse(dial, raw), _externalDialGradients_[position]};
+      const double responseSlope = Semantics::dialResponseSlope(dial, raw);
+      for( std::size_t j = 0; j < dial.inputCount; ++j ){
+        const auto& input = model.dialInputs[dial.firstInput+j];
+        row.slopes[j] = responseSlope == 0. ? 0. : row.slopes[j] * responseSlope
+            * mirrorSlope(input, _lastParameterValues_[input.parameterIndex]);
+      }
+      return row;
+    }
+    const auto* group = dial.type == BackendDialType::Composite ? getCompositeOutputGroup(dial.compositeProgram) : nullptr;
+    const auto* outputSlot = group == nullptr ? nullptr
+        : &model.compositeOutputSlots.at(group->firstSlot + i_ - group->firstDial);
+    auto row = dial.type == BackendDialType::Composite
+        ? compositeGradient(model, dial, _lastParameterValues_.data(), outputSlot)
+        : nodeGradient(model, dial, model.dialInputs.data()+dial.firstInput, _lastParameterValues_.data());
+    if( _isCachedDial_[i_] ){ row.value = _cachedDialResponses_[i_]; }
+    return row;
+  };
+
+  std::vector<double> temporaryResponses;
+  std::vector<std::vector<double>> derivatives;
+  std::size_t externalPosition = 0;
+  if( useScalarCache ){
+    updateScalarGradient();
+    derivatives.reserve(_specialGradientDials_.size());
+    for( auto dial : _specialGradientDials_ ){
+      derivatives.emplace_back(evaluateDial(dial, externalPosition).slopes);
+    }
+  }
+  else{
+    temporaryResponses.reserve(model.dials.size());
+    derivatives.reserve(model.dials.size());
+    for( std::size_t dial = 0; dial < model.dials.size(); ++dial ){
+      auto row = evaluateDial(dial, externalPosition);
+      temporaryResponses.push_back(row.value);
+      derivatives.push_back(std::move(row.slopes));
+    }
+  }
+  const auto& responses = useScalarCache ? _cachedDialResponses_ : temporaryResponses;
+  std::vector<MomentGradient> slotScales;
+  if( useScalarCache and not _additiveHistogramSlots_.empty() ){
+    const auto sourceOffset = model.totalBins + model.samples.size();
+    slotScales.resize(sourceOffset);
+    for( int bin = 0; bin < model.totalBins; ++bin ){
+      slotScales[bin] = {predictionScales[bin], uncertaintyScales[bin]};
+    }
+    slotScales.insert(slotScales.end(), sourceScales.begin(), sourceScales.end());
+  }
   _threadPool_.runJob([&](int thread_){
     auto& sums = partials[thread_];
     std::vector<double> prefix, observableScales;
     std::vector<std::size_t> candidates;
     const auto addDial = [&](std::size_t index_, double scale_){
       if( scale_ == 0. ){ return; }
+      auto derivativeIndex = index_;
+      if( useScalarCache ){
+        const auto& cached = _scalarGradients_[index_];
+        if( cached.parameter < model.parameterCount ){
+          sums[cached.parameter] += scale_ * cached.slope;
+          return;
+        }
+        if( cached.parameter == std::numeric_limits<std::uint32_t>::max() ){ return; }
+        derivativeIndex = cached.parameter - model.parameterCount;
+      }
       const auto& dial = model.dials[index_];
       for( std::size_t j = 0; j < dial.inputCount; ++j ){
-        sums[model.dialInputs[dial.firstInput+j].parameterIndex] += scale_*derivatives[index_][j];
+        sums[model.dialInputs[dial.firstInput+j].parameterIndex] += scale_*derivatives[derivativeIndex][j];
+      }
+    };
+    auto addWeight = [&](std::size_t event_, double scale_){
+      if( scale_ == 0. ){ return; }
+      const auto& weight = model.eventWeights[event_];
+      if( weight.dialCount == 0 ){ return; }
+      if( prefix.size() <= weight.dialCount ){ prefix.resize(weight.dialCount + 1); }
+      prefix[0] = 1.;
+      const auto* indices = model.eventDialIndices.data() + weight.firstDial;
+      for( std::size_t j = 0; j < weight.dialCount; ++j ){
+        prefix[j+1] = prefix[j] * responses[indices[j]];
+      }
+      // A weight cap suppresses weight derivatives, but never migration.
+      if( model.hasReweightCap and prefix[weight.dialCount] > model.maxReweight ){ return; }
+      double suffix = 1.;
+      const double scale = weight.baseWeight * scale_;
+      for( std::size_t j = weight.dialCount; j-- > 0; ){
+        const auto dial = indices[j];
+        addDial(dial, scale * prefix[j] * suffix);
+        suffix *= responses[dial];
       }
     };
     const auto bounds = GenericToolbox::ParallelWorker::getThreadBoundIndices(thread_, threadCount, model.events.size());
+    if( not slotScales.empty() ){
+      const auto range = _weightRanges_.size() == std::size_t(threadCount)
+          ? _weightRanges_[thread_] : EventRange{bounds.beginIndex, bounds.endIndex, 0};
+      for( auto i = range.begin; i < range.end; ++i ){
+        const auto slot = _additiveHistogramSlots_[i];
+        if( slot == std::numeric_limits<std::uint32_t>::max() ){ continue; }
+        const auto& scales = slotScales[slot];
+        addWeight(i, scales.sum + _lastResult_.eventWeights[i] * scales.varianceTwice);
+      }
+      return;
+    }
     for( auto i = bounds.beginIndex; i < bounds.endIndex; ++i ){
       const auto& event = model.events[i];
       const double eventWeight = _lastResult_.eventWeights[event.resultIndex];
       double weightScale = 0.;
       const bool smoothed = event.samplePosition < model.samples.size()
           and model.samples[event.samplePosition].binning.isSmoothed;
-      if( smoothed ){
+      if( event.additiveResponseSource >= 0 ){
+        const auto& scales = sourceScales[event.additiveResponseSource];
+        weightScale = scales.sum + eventWeight * scales.varianceTwice;
+      }
+      else if( smoothed ){
         const auto& sample = model.samples[event.samplePosition];
         observableScales.assign(sample.binning.variableNames.size(), 0.);
         const auto rows = binningGradient(sample.binning, _binningIndices_[event.samplePosition],
@@ -392,20 +468,7 @@ std::vector<double> Backends::CpuBackend::getLikelihoodGradient(const Propagatio
       else if( event.globalBinIndex >= 0 ){
         weightScale = predictionScales[event.globalBinIndex]+eventWeight*uncertaintyScales[event.globalBinIndex];
       }
-      const auto& weight = model.eventWeights[event.resultIndex];
-      prefix.resize(weight.dialCount+1);
-      prefix[0] = 1.;
-      for( std::size_t j = 0; j < weight.dialCount; ++j ){
-        prefix[j+1] = prefix[j]*responses[model.eventDialIndices[weight.firstDial+j]];
-      }
-      // A weight cap suppresses weight derivatives, but never migration.
-      if( model.hasReweightCap and prefix.back() > model.maxReweight ){ continue; }
-      double suffix = 1.;
-      for( std::size_t j = weight.dialCount; j-- > 0; ){
-        const auto dial = model.eventDialIndices[weight.firstDial+j];
-        addDial(dial, weight.baseWeight*weightScale*prefix[j]*suffix);
-        suffix *= responses[dial];
-      }
+      addWeight(event.resultIndex, weightScale);
     }
   });
   std::vector<double> gradient(model.parameterCount, 0.);
@@ -414,4 +477,58 @@ std::vector<double> Backends::CpuBackend::getLikelihoodGradient(const Propagatio
   }
   for( const auto value : gradient ){ LogThrowIf(not std::isfinite(value), "Non-finite CPU backend parameter gradient."); }
   return gradient;
+}
+
+void Backends::CpuBackend::updateScalarGradient() {
+  const auto& model = _engineView_->propagation;
+  const auto isScalar = [](BackendDialType type_){
+    switch( type_ ){
+      case BackendDialType::Norm: case BackendDialType::Graph:
+      case BackendDialType::CompactSpline: case BackendDialType::UniformSpline:
+      case BackendDialType::MonotonicSpline: case BackendDialType::GeneralSpline: return true;
+      default: return false;
+    }
+  };
+  if( _scalarGradients_.size() != model.dials.size() ){
+    _scalarGradients_.resize(model.dials.size());
+    _specialGradientDials_.clear();
+    for( std::size_t i = 0; i < model.dials.size(); ++i ){
+      const auto& dial = model.dials[i];
+      if( isScalar(dial.type) ){
+        _scalarGradients_[i].parameter = model.dialInputs[dial.firstInput].parameterIndex;
+      }
+      else if( dial.type != BackendDialType::Shift and (dial.inputCount != 0 or isPublishedWeightDial(dial)) ){
+        _scalarGradients_[i].parameter = model.parameterCount + _specialGradientDials_.size();
+        _specialGradientDials_.push_back(i);
+      }
+    }
+  }
+
+  const auto& parameters = _lastParameterValues_;
+  std::vector<std::size_t> offsets(parameters.size() + 1);
+  for( std::size_t p = 0; p < parameters.size(); ++p ){
+    const bool changed = _lastScalarGradientParameterValues_.empty() or parameters[p] != _lastScalarGradientParameterValues_[p];
+    offsets[p + 1] = offsets[p] + (changed ? _cachedDialsByParameter_[p].size() : 0);
+  }
+  if( offsets.back() == 0 ){ return; }
+  const auto threads = _threadPool_.getNbThreads();
+  _threadPool_.runJob([&](int thread_){
+    const auto bounds = GenericToolbox::ParallelWorker::getThreadBoundIndices(thread_, threads, offsets.back());
+    for( std::size_t p = 0; p < parameters.size(); ++p ){
+      const auto begin = std::max(offsets[p], bounds.beginIndex);
+      const auto end = std::min(offsets[p+1], bounds.endIndex);
+      for( auto i = begin; i < end; ++i ){
+        const auto dialIndex = _cachedDialsByParameter_[p][i - offsets[p]];
+        auto& gradient = _scalarGradients_[dialIndex];
+        if( gradient.parameter >= model.parameterCount ){ continue; }
+        const auto& dial = model.dials[dialIndex];
+        const auto* payload = dial.payloadSize == 0 ? nullptr : model.dialPayloads.data() + dial.payloadOffset;
+        // An unsupervised cached response is already the raw response.
+        const auto* raw = dial.hasMinResponse or dial.hasMaxResponse ? nullptr : &_cachedDialResponses_[dialIndex];
+        gradient.slope = Semantics::evalWeightDialGradient(
+            dial, model.dialInputs[dial.firstInput], payload, parameters[p], raw);
+      }
+    }
+  });
+  _lastScalarGradientParameterValues_ = parameters;
 }

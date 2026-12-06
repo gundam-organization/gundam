@@ -68,7 +68,7 @@ where the sums run over source groups with loaded curves. Events outside these g
 
 The standard propagator updates independent source groups in parallel when migration parameters change. It reuses the coefficients when the migration parameters stay fixed.
 
-The CPU backend (`--backend CPU`) uses the same curves and migration coefficients. It accumulates the sum of weights and the sum of squared weights per source in the parallel histogram pass, then combines migration contributions before evaluating the likelihood. With static binning and unchanged event weights, it reuses the source sums. It reevaluates only the curves whose parameters changed. Use `useAnalyticGradient: false` in `minimizerConfig` with this backend. The standard propagator supports analytic gradients for Additive RF.
+The CPU backend (`--backend CPU`) uses the same curves and migration coefficients. It accumulates the sum of weights and the sum of squared weights per source in the parallel histogram pass, then combines migration contributions before evaluating the likelihood. With static binning and unchanged event weights, it reuses the source sums. It reevaluates only the curves whose parameters changed. Set `useAnalyticGradient: true` in `minimizerConfig` to differentiate both migration coefficients and event weights. The gradient includes the propagated MC variance when the likelihood depends on it. At a clipping boundary, the migration derivative uses the same inactive branch as the standard propagator.
 
 ### Example
 

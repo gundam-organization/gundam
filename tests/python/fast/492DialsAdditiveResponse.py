@@ -223,13 +223,26 @@ def test_mismatched_metadata(path):
     assert result.returncode != 0 and "binning metadata mismatch" in result.stdout, result.stdout
 
 
-def test_gradient(path, dial_type, tree_binning=False):
+def test_gradient(path, dial_type, tree_binning=False, backend=False, cap=None):
     import GUNDAM
 
     config, _ = make_config(path, tree_binning=tree_binning)
     options = config["likelihoodInterfaceConfig"]
     options["jointProbabilityConfig"] = {"type": "BarlowBeestonLiteGaussian"}
-    response = options["propagatorConfig"]["additiveResponseConfig"]
+    propagator_config = options["propagatorConfig"]
+    response = propagator_config["additiveResponseConfig"]
+    if backend:
+        options["backendManagerConfig"] = {"isEnabled": True, "type": "CPU"}
+        config["minimizerConfig"] = {"useAnalyticGradient": True}
+        response["allowDialExtrapolation"] = True
+        options["externalConstraints"] = {"isEnabled": True, "constraintsList": [{
+            "name": "migration calibration",
+            "parameters": [{"name": "scale", "parameterSetName": "test", "parameterName": "p"}],
+            "formula": "[scale]",
+            "type": {"name": "gaussian", "mean": .2, "stdDev": .5},
+        }]}
+    if cap is not None:
+        propagator_config["globalEventReweightCap"] = cap
     if tree_binning:
         response["samples"][0]["binnedDialsPath"] = f"{path}:parallelResponses:graph"
     if dial_type is not None:
@@ -245,20 +258,24 @@ def test_gradient(path, dial_type, tree_binning=False):
     engine.initialize()
     parameters = likelihood.getModelPropagator().getParametersManager().getParameterSetsList()[0].getParameterList()
 
-    for values in ((.33, .57, 1.4), (1.2, .43, .8)):
+    points = [(.33, .57, 1.4), (1.2, .43, .8)]
+    if backend:
+        assert engine.getBackendsManager().getActiveBackendName() == "CPU"
+        points += [(.41, 4.5, 1.4), (.41, .46, 1.4), (.41, .46, 1.4)]
+    for values in points:
         for parameter, value in zip(parameters, values, strict=True):
             parameter.setParameterValue(value)
         gradient = GUNDAM.ParameterGradient()
         for parameter in parameters:
             gradient.resetValue(parameter)
-        likelihood.evalGradient(gradient)
+        engine.evalGradient(gradient)
         for parameter, value in zip(parameters, values, strict=True):
             step = 1e-5
             parameter.setParameterValue(value + step)
-            likelihood.propagateAndEvalLikelihood()
+            engine.evaluateLikelihood()
             high = likelihood.getLastLikelihood()
             parameter.setParameterValue(value - step)
-            likelihood.propagateAndEvalLikelihood()
+            engine.evaluateLikelihood()
             low = likelihood.getLastLikelihood()
             parameter.setParameterValue(value)
 
@@ -331,22 +348,6 @@ def test_cpu_backend(path, dial_type, likelihood_type):
     assert evaluate(points[0]) == reference[0]
 
 
-def test_cpu_gradient_rejected(path):
-    import GUNDAM
-
-    if not hasattr(GUNDAM, "BackendManager"):
-        return
-    config, _ = make_config(path)
-    config["likelihoodInterfaceConfig"]["backendManagerConfig"] = {"isEnabled": True, "type": "CPU"}
-    config["minimizerConfig"] = {"useAnalyticGradient": True}
-    config_path = path.with_name("backendGradient.json")
-    config_path.write_text(json.dumps({"fitterEngineConfig": config}))
-    result = subprocess.run([executable("gundamFitter"), "-c", str(config_path),
-                             "-o", str(path.with_name("backendGradient.root")), "-a", "-d"],
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-    assert result.returncode != 0 and "Analytic gradients for Additive RF are unavailable" in result.stdout, result.stdout
-
-
 if __name__ == "__main__":
     with TemporaryDirectory() as work:
         path = make_input(Path(work))
@@ -364,5 +365,7 @@ if __name__ == "__main__":
             test_response(path, tree_binning=True, backend=True)
         test_cpu_backend(path, "Graph", "BarlowBeestonLiteGaussian")
         test_cpu_backend(path, "Spline", "PoissonLLH")
-        test_cpu_gradient_rejected(path)
+        if hasattr(GUNDAM, "BackendManager"):
+            test_gradient(path, "Graph", tree_binning=True, backend=True)
+            test_gradient(path, "Spline", tree_binning=True, backend=True, cap=1.1)
     print("SUCCESS: Additive RF propagation, composition, MC variance and analytic gradients.")

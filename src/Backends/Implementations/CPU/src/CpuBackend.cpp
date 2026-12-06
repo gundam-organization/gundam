@@ -54,7 +54,7 @@ Backends::BackendCapabilities Backends::CpuBackend::getCapabilities() const {
   out.supportsEventWeights = true;
   out.supportsHistograms = true;
   out.supportsLikelihood = true;
-  out.supportsLikelihoodGradient = not _engineView_->propagation.hasAdditiveResponse;
+  out.supportsLikelihoodGradient = true;
   out.supportsDynamicBinning = true;
   out.supportsObservableTransforms = true;
   out.deviceName = "host";
@@ -78,6 +78,9 @@ void Backends::CpuBackend::buildImpl(std::shared_ptr<const EngineView> engineVie
                                    NativeDialProgramModel* nativePrograms_) {
   _isBuilt_ = false;
   _isGradientValidated_ = false;
+  std::vector<ScalarGradient>{}.swap(_scalarGradients_);
+  _specialGradientDials_.clear();
+  _lastScalarGradientParameterValues_.clear();
   _profiler_.reset();
   std::vector<CpuDialDescriptor>{}.swap(_compactDials_);
   LogThrowIf(engineView_ == nullptr, "CpuBackend requires a model.");
