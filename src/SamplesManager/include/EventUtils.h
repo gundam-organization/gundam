@@ -23,6 +23,7 @@ namespace EventUtils{
     int sample{-1};  // this information is lost in the EventDialCache manager
     int bin{-1};     // which bin of the sample?
     int additiveResponseBin{-1};
+    int additiveResponseSource{-1}; // Bound source-group index within the sample.
     long entry{-1};  // which entry of the TChain?
     long treeEntry{-1};   // which entry of the TTree?
 
