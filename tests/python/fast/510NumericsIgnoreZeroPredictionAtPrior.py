@@ -24,10 +24,20 @@ def write_input_root_file(root_path: Path) -> None:
     with uproot.recreate(root_path) as root_file:
         tree = root_file.mktree("tree_mc", {"X": "float64"})
         tree.extend({"X": array("d", [-0.5] * 10)})
+        observed = root_file.mktree("tree_data", {"X": "float64"})
+        observed.extend({"X": array("d", [-0.5] * 10 + [0.5])})
 
 
-def build_config_text(root_path: Path, ignore_zero_bins: bool) -> str:
+def build_config_text(root_path: Path, ignore_zero_bins: bool, observed: bool = False) -> str:
     bool_str = "true" if ignore_zero_bins else "false"
+    data_config = f"""
+        selectedDataEntry: observed
+        data:
+          - name: observed
+            tree: tree_data
+            filePathList:
+              - "{root_path}"
+""" if observed else ""
     return f"""
 fitterEngineConfig:
 
@@ -43,7 +53,7 @@ fitterEngineConfig:
           tree: tree_mc
           filePathList:
             - "{root_path}"
-
+{data_config}
     propagatorConfig:
       sampleSetConfig:
         sampleList:
@@ -53,7 +63,7 @@ fitterEngineConfig:
             dataSets: [ "TestSample" ]
 """
 
-def evaluate_config(config_text: str, work_dir: Path, label: str) -> float:
+def evaluate_config(config_text: str, work_dir: Path, label: str, observed: bool = False) -> float:
     import GUNDAM
 
     flush_python_outputs()
@@ -72,6 +82,8 @@ def evaluate_config(config_text: str, work_dir: Path, label: str) -> float:
     engine.setConfig(fitter_engine_config)
     engine.configure()
     likelihood_interface = engine.getLikelihoodInterface()
+    if observed:
+        likelihood_interface.setDataType(GUNDAM.LikelihoodInterface.DataType.RealData)
     likelihood_interface.initialize()
     GUNDAM.flushOutput()
 
@@ -93,6 +105,12 @@ def evaluate_config(config_text: str, work_dir: Path, label: str) -> float:
     if bin_content_list[1].sumWeights != 0.0:
         raise RuntimeError(f"Second bin should be empty, got {bin_content_list[1].sumWeights}")
 
+    data = likelihood_interface.getDataPropagator().getSampleSet().getSampleList()[0]
+    data_content = data.getHistogram().getBinContentList()
+    expected = 1. if observed else 0.
+    if data_content[1].sumWeights != expected:
+        raise RuntimeError(f"Second data bin should contain {expected}, got {data_content[1].sumWeights}")
+
     print(f"Bin contents ({label}):")
     for bin_context, bin_content in zip(bin_context_list, bin_content_list):
         print(f"  {bin_context.bin.getSummary(False)} -> sumWeights={bin_content.sumWeights}")
@@ -107,18 +125,21 @@ def main() -> int:
     root_path = work_dir / "510NumericsIgnoreZeroPredictionAtPrior.root"
 
     write_input_root_file(root_path)
-    config_false_text = build_config_text(root_path, False)
-    config_true_text = build_config_text(root_path, True)
+    llh_asimov = evaluate_config(build_config_text(root_path, False), work_dir, "Asimov")
+    if llh_asimov != 0.:
+        raise RuntimeError(f"Expected zero Poisson LLH for the Asimov sample, got {llh_asimov}")
 
-    llh_without_ignore = evaluate_config(config_false_text, work_dir, "ignore=false")
-    llh_with_ignore = evaluate_config(config_true_text, work_dir, "ignore=true")
+    config_false_text = build_config_text(root_path, False, observed=True)
+    config_true_text = build_config_text(root_path, True, observed=True)
+    llh_without_ignore = evaluate_config(config_false_text, work_dir, "ignore=false", observed=True)
+    llh_with_ignore = evaluate_config(config_true_text, work_dir, "ignore=true", observed=True)
 
     if not math.isinf(llh_without_ignore):
         print(f"FAIL: expected infinite LLH without ignore flag, got {llh_without_ignore}")
         return 1
 
-    if not math.isfinite(llh_with_ignore):
-        print(f"FAIL: expected finite LLH with ignore flag, got {llh_with_ignore}")
+    if llh_with_ignore != 0.:
+        print(f"FAIL: expected zero LLH with ignore flag, got {llh_with_ignore}")
         return 1
 
     print(f"LLH without ignore flag: {llh_without_ignore}")

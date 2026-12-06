@@ -48,6 +48,8 @@ public:
   // core
   void configureBinningResponse(const ConfigReader& config_);
   void build(const ConfigReader& binningConfig_);
+  void copySnapshotFrom(const Histogram& source_);
+  void clearSnapshot(){ _isSnapshot_ = false; }
   // Bin edge variable-index caches must match the event's variable layout.
   // Rebinning can reuse the previous bin when it still contains the event.
   [[nodiscard]] int findBinIndex(const Event& event_, int previousBinIndex_ = -1) const;
@@ -84,6 +86,7 @@ private:
   static void fillBinContent(const std::vector<EventContribution>& contributions_, BinContent& content_);
 
   BinContent _outsideBinContent_;
+  bool _isSnapshot_{false};
   std::vector<EventContribution> _outsideContributionList_;
   std::vector<ResponseWorker> _responseWorkers_;
   BinningResponse _binningResponse_;

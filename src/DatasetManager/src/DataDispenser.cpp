@@ -1069,6 +1069,10 @@ void DataDispenser::fetchRequestedLeaves(){
         LogInfo << "Sample \"" << sample.getName() << "\" weight formula: \"" << sampleWeightFormulaStr << "\"" << std::endl;
       }
     }
+    const auto& additiveResponse = _cache_.propagatorPtr->getAdditiveResponse();
+    for( const auto* sample : _cache_.samplesToFillList ){
+      GenericToolbox::mergeInVector(varForIndexingListBuffer, additiveResponse.getBinningVariables(sample->getIndex()), false);
+    }
     LogInfo << "Samples variable request for indexing: " << GenericToolbox::toString(varForIndexingListBuffer) << std::endl;
     for( auto &var: varForIndexingListBuffer ){
       std::set<std::string> variableDictStack;
@@ -2385,6 +2389,8 @@ void DataDispenser::loadEvent(int iThread_){
       // update for this specific sample
       eventIndexingBuffer.getIndices().sample = _cache_.samplesToFillList[sampleIdxList[iSample]]->getIndex();
       eventIndexingBuffer.getIndices().bin = sampleBinIdxList[iSample];
+      eventIndexingBuffer.getIndices().additiveResponseBin =
+          _cache_.propagatorPtr->getAdditiveResponse().findResponseBin(eventIndexingBuffer);
       eventIndexingBuffer.getWeights().base *= sampleWeightList[iSample];
 
       // Let's claim an index. Indices are shared among threads
