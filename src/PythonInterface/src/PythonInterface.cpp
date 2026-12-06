@@ -350,6 +350,8 @@ PYBIND11_MODULE(GUNDAM, module) {
   .def("getStdDevValue", &Parameter::getStdDevValue)
   .def("getThrowValue", &Parameter::getThrowValue)
   .def("getParameterValue", &Parameter::getParameterValue)
+  .def("getParameterLimits", [](const Parameter& this_){ return std::make_pair(this_.getParameterLimits().min, this_.getParameterLimits().max); })
+  .def("getPhysicalLimits", [](const Parameter& this_){ return std::make_pair(this_.getPhysicalLimits().min, this_.getPhysicalLimits().max); })
   .def("getSummary", &Parameter::getSummary)
   .def("setParameterValue", &Parameter::setParameterValue, pybind11::arg("parameterValue"), pybind11::arg("force") = false)
   .def("setIsFixed", &Parameter::setIsFixed)
