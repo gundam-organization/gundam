@@ -3,7 +3,7 @@
 #include <algorithm>
 
 void AdditiveResponseMigration::evaluate(const AdditiveResponseSource& source_,
-                                        const std::vector<double>& responses_, std::size_t parameterCount_){
+                                        const double* responses_, std::size_t parameterCount_){
   sumRByParameter.assign(parameterCount_, 0.);
   diagonalRByParameter.assign(parameterCount_, 0.);
   for( std::size_t i = 0; i < source_.curves.size(); ++i ){

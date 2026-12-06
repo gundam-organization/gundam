@@ -27,7 +27,7 @@ struct AdditiveResponseMigration {
   std::vector<double> diagonalRByParameter;
   std::vector<double> uByDestination;
 
-  void evaluate(const AdditiveResponseSource& source_, const std::vector<double>& responses_,
+  void evaluate(const AdditiveResponseSource& source_, const double* responses_,
                 std::size_t parameterCount_);
 };
 

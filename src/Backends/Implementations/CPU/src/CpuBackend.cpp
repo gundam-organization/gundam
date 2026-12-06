@@ -85,7 +85,6 @@ void Backends::CpuBackend::buildImpl(std::shared_ptr<const EngineView> engineVie
   LogThrowIf(_engineView_->propagation.eventWeights.size() != _engineView_->propagation.events.size(),
              "CpuBackend event weight layout size mismatch.");
   _lastResult_ = Result();
-  _additiveYields_ = std::vector<AdditiveYield>(_engineView_->propagation.additiveResponseSources.size());
   LogInfo << "Preparing CPU execution programs and dial-response caches..." << std::endl;
   initializeThreads();
   if( nativePrograms_ != nullptr ){
@@ -167,6 +166,7 @@ void Backends::CpuBackend::buildImpl(std::shared_ptr<const EngineView> engineVie
   _validBinning_.assign(_requiresEventBinning_ ? model.events.size() : 0, false);
   LogInfo << "Preparing CPU histogram indices and event-state caches..." << std::endl;
   initializeBinning();
+  initializeAdditiveResponse();
   _binningWorkers_.assign(_threadPool_.getNbThreads(), {});
   _workerErrors_.resize(_threadPool_.getNbThreads());
   _eventStateCache_.build(model);
@@ -255,7 +255,15 @@ Backends::PropagationToken Backends::CpuBackend::requestPropagation(const Propag
   updateCachedDialResponses(inputs_);
   if( _profiler_ ){ _profiler_->endStage(CpuBackendProfiler::Stage::Cache); }
   const bool factored = calculateFactoredHistograms(inputs_);
-  if( not factored ){ calculateEventWeights(_lastResult_, inputs_); }
+  const bool canReuseMoments = not model.additiveResponseSources.empty()
+      and not _requiresEventBinning_ and _allWeightResponsesCached_;
+  const bool reuseMoments = canReuseMoments and _additiveMomentsValid_;
+  // A data histogram update can reuse the prediction, but still needs a new likelihood.
+  const bool reusePrediction = reuseMoments and additiveParametersUnchanged(inputs_.parameters);
+  if( not factored and not reuseMoments ){
+    _additiveMomentsValid_ = false;
+    calculateEventWeights(_lastResult_, inputs_);
+  }
   _eventWeightsValid_ = not factored;
   _lastResult_.status.eventWeights = OutputState::ReadyOnDevice;
 
@@ -274,8 +282,9 @@ Backends::PropagationToken Backends::CpuBackend::requestPropagation(const Propag
     _lastResult_.status.eventState = OutputState::ReadyOnDevice;
   }
 
-  if( not factored ){
-    calculateHistograms(_lastResult_, inputs_);
+  if( not factored and not reusePrediction ){
+    calculateHistograms(_lastResult_, inputs_, reuseMoments);
+    _additiveMomentsValid_ = canReuseMoments;
     _lastTiming_.histogramStageSeconds += _histogramStageTimer_.eval().count();
   }
   _lastResult_.status.histograms = OutputState::ReadyOnDevice;
@@ -446,6 +455,7 @@ void Backends::CpuBackend::initializeDialResponseCache(bool usePreparedPrograms_
   _isCachedDialResponseValid_.assign(propagation.dials.size(), false);
   _lastParameterValues_.clear();
   _isDialResponseCachePrimed_ = false;
+  _additivePublishedDials_.clear();
 
   for( std::uint32_t iDial = 0 ; iDial < propagation.dials.size() ; iDial++ ){
     const auto& dial = propagation.dials[iDial];
@@ -471,7 +481,13 @@ void Backends::CpuBackend::initializeDialResponseCache(bool usePreparedPrograms_
       _isCachedDialResponseValid_[iDial] = true;
       continue;
     }
-    if( dial.type == BackendDialType::ExternalWeight or isTableDial(dial.type) ){ continue; }
+    if( isPublishedWeightDial(dial) ){
+      if( not propagation.additiveResponseSources.empty() ){
+        _additivePublishedDials_.push_back(iDial);
+        _isCachedDial_[iDial] = true;
+      }
+      continue;
+    }
     if( dial.firstInput > propagation.dialInputs.size()
         or dial.inputCount > propagation.dialInputs.size() - dial.firstInput ){ continue; }
     visitDialDependencies(propagation, dial, [&](const auto& input_){
@@ -541,10 +557,11 @@ void Backends::CpuBackend::initializeCachedInputGroups() {
   _cachedDialInputGroups_.assign(model.dials.size(), std::numeric_limits<std::uint32_t>::max());
   _cachedInputGroupsByParameter_.resize(model.parameterCount);
   for( std::size_t dial = 0; dial < model.dials.size(); ++dial ){
-    if( not _isCachedDial_[dial] or model.dials[dial].type == BackendDialType::Shift or model.dials[dial].inputCount != 1
-        or model.dials[dial].type == BackendDialType::Composite
-        or model.dials[dial].type == BackendDialType::Formula ){ continue; }
-    const auto firstInput = model.dials[dial].firstInput;
+    const auto& descriptor = model.dials[dial];
+    if( not _isCachedDial_[dial] or isPublishedWeightDial(descriptor)
+        or descriptor.inputCount != 1 or descriptor.type == BackendDialType::Shift
+        or descriptor.type == BackendDialType::Composite or descriptor.type == BackendDialType::Formula ){ continue; }
+    const auto firstInput = descriptor.firstInput;
     const auto& input = model.dialInputs[firstInput];
     const Key key{std::uint64_t(input.parameterIndex), std::uint64_t(input.useMirror),
                   input.useMirror ? bits(input.mirrorMin) : 0, input.useMirror ? bits(input.mirrorRange) : 0};
@@ -580,8 +597,6 @@ void Backends::CpuBackend::resetResult() {
   _lastResult_.token.isValid = true;
   _lastResult_.status = PropagationStatus();
   _lastResult_.status.backend = BackendStatus::Running;
-  _lastResult_.histSums.clear();
-  _lastResult_.histSumSquares.clear();
   _lastResult_.likelihood = 0;
   _lastResult_.status.eventWeights = OutputState::Scheduled;
   _lastResult_.status.histograms = OutputState::Scheduled;
@@ -649,6 +664,18 @@ void Backends::CpuBackend::updateCachedDialResponses(const PropagationInputs& in
     });
     if( dial.affectsResidual and response != _cachedDialResponses_[dial.index] ){ _residualHistogramsValid_ = false; }
     _cachedDialResponses_[dial.index] = response;
+  }
+  // Producer blocks may be republished even when their responses stay fixed.
+  // Read each response once and compare it before reusing the source moments.
+  if( not _additivePublishedDials_.empty() ){
+    withDials([&](const auto& dials_){
+      for( auto index : _additivePublishedDials_ ){
+        const double response = Semantics::evalDialResponse(propagation, dials_[index], inputs_);
+        if( response != _cachedDialResponses_[index] ){ _additiveMomentsValid_ = false; }
+        _cachedDialResponses_[index] = response;
+        _isCachedDialResponseValid_[index] = true;
+      }
+    });
   }
   _dirtyCachedDialIndices_.clear();
   _dirtyCachedDialCount_ = 0;
@@ -728,6 +755,7 @@ void Backends::CpuBackend::updateCachedDialResponses(const PropagationInputs& in
       std::chrono::steady_clock::now() - preparationStart).count();
   if( _profiler_ ){ _profiler_->cachePrepared(_dirtyCachedDialCount_); }
   if( _dirtyCachedDialCount_ == 0 ){ return; }
+  _additiveMomentsValid_ = false;
   const auto executionStart = std::chrono::steady_clock::now();
   _activeInputs_ = &inputs_;
   _threadPool_.runJob("CpuBackend::updateCachedDialResponses");
@@ -767,7 +795,8 @@ void Backends::CpuBackend::updateCachedDialResponsesThread(int iThread_) {
         else{ return std::size_t(_dirtyCachedDialIndices_[iDirtyDial]); }
       }();
       if constexpr( decltype(linear_)::value ){
-        if( not _isCachedDial_[dialIndex] or dials_[dialIndex].type == BackendDialType::Shift
+        if( not _isCachedDial_[dialIndex] or isPublishedWeightDial(dials_[dialIndex])
+            or dials_[dialIndex].type == BackendDialType::Shift
             or (dials_[dialIndex].type == BackendDialType::Formula
                 and dials_[dialIndex].inputCount == 0) ){ continue; }
       }
@@ -1148,28 +1177,30 @@ void Backends::CpuBackend::calculateEventWeightsKernel(int iThread_) {
   _weightWorkerStats_[iThread_] = stats;
 }
 
-void Backends::CpuBackend::calculateHistograms(Result& result_, const PropagationInputs& inputs_) {
+void Backends::CpuBackend::calculateHistograms(Result& result_, const PropagationInputs& inputs_, bool reuseMoments_) {
   auto timerScope = _histogramStageTimer_.scopeTime();
 
   const auto& propagation = _engineView_->propagation;
   const int nThreads = _threadPool_.getNbThreads();
-  _threadHistogramSums_.resize(nThreads);
-  _threadHistogramSumSquares_.resize(nThreads);
-  for( int iThread = 0 ; iThread < nThreads ; iThread++ ){
-    _threadHistogramSums_[iThread].assign(propagation.totalBins + propagation.samples.size(), 0.);
-    _threadHistogramSumSquares_[iThread].assign(propagation.totalBins + propagation.samples.size(), 0.);
+  if( not reuseMoments_ ){
+    const auto binCount = propagation.totalBins + propagation.samples.size() + propagation.additiveResponseSources.size();
+    _threadHistogramSums_.resize(nThreads);
+    _threadHistogramSumSquares_.resize(nThreads);
+    for( int iThread = 0; iThread < nThreads; ++iThread ){
+      _threadHistogramSums_[iThread].assign(binCount, 0.);
+      _threadHistogramSumSquares_[iThread].assign(binCount, 0.);
+    }
+    _activeResult_ = &result_;
+    if( _profiler_ ){ _profiler_->beginStage(CpuBackendProfiler::Stage::Histograms); }
+    _threadPool_.runJob("CpuBackend::calculateHistograms");
+    if( _profiler_ ){ _profiler_->endStage(CpuBackendProfiler::Stage::Histograms); }
+    _activeResult_ = nullptr;
   }
 
   result_.outsideSums.assign(propagation.samples.size(), 0.);
   result_.outsideSumSquares.assign(propagation.samples.size(), 0.);
   result_.histSums.assign(propagation.totalBins, 0.);
   result_.histSumSquares.assign(propagation.totalBins, 0.);
-  _activeResult_ = &result_;
-  if( _profiler_ ){ _profiler_->beginStage(CpuBackendProfiler::Stage::Histograms); }
-  _threadPool_.runJob("CpuBackend::calculateHistograms");
-  if( _profiler_ ){ _profiler_->endStage(CpuBackendProfiler::Stage::Histograms); }
-  _activeResult_ = nullptr;
-
   for( int iBin = 0 ; iBin < propagation.totalBins ; iBin++ ){
     for( int iThread = 0 ; iThread < nThreads ; iThread++ ){
       result_.histSums[iBin] += _threadHistogramSums_[iThread][iBin];
@@ -1192,20 +1223,37 @@ void Backends::CpuBackend::calculateHistogramsThread(int iThread_) {
   );
   auto& histSums = _threadHistogramSums_[iThread_];
   auto& histSumSquares = _threadHistogramSumSquares_[iThread_];
-  if( not _requiresEventBinning_ ){
-    for( std::size_t iEvent = bounds.beginIndex; iEvent < bounds.endIndex; ++iEvent ){
-      const auto& event = propagation.events[iEvent];
-      if( event.globalBinIndex < 0 or event.additiveResponseSource >= 0 ){ continue; }
-      const double weight = _activeResult_->eventWeights[event.resultIndex];
+  const auto additiveOffset = propagation.totalBins + propagation.samples.size();
+  const auto& weights = _activeResult_->eventWeights;
+  if( not _additiveHistogramSlots_.empty() ){
+    for( auto i = bounds.beginIndex; i < bounds.endIndex; ++i ){
+      const auto slot = _additiveHistogramSlots_[i];
+      if( slot == std::numeric_limits<std::uint32_t>::max() ){ continue; }
+      const double weight = weights[i];
+      histSums[slot] += weight;
+      histSumSquares[slot] += weight * weight;
+    }
+    return;
+  }
+  if( not _requiresEventBinning_ and propagation.additiveResponseSources.empty() ){
+    for( auto i = bounds.beginIndex; i < bounds.endIndex; ++i ){
+      const auto& event = propagation.events[i];
+      if( event.globalBinIndex < 0 ){ continue; }
+      const double weight = weights[event.resultIndex];
       histSums[event.globalBinIndex] += weight;
       histSumSquares[event.globalBinIndex] += weight * weight;
     }
     return;
   }
-  for( std::size_t iEvent = bounds.beginIndex ; iEvent < bounds.endIndex ; iEvent++ ){
-    const auto& event = propagation.events[iEvent];
-    if( event.additiveResponseSource >= 0 ){ continue; }
-    const double weight = _activeResult_->eventWeights[event.resultIndex];
+  for( auto i = bounds.beginIndex; i < bounds.endIndex; ++i ){
+    const auto& event = propagation.events[i];
+    const double weight = weights[event.resultIndex];
+    if( event.additiveResponseSource >= 0 ){
+      const auto slot = additiveOffset + event.additiveResponseSource;
+      histSums[slot] += weight;
+      histSumSquares[slot] += weight * weight;
+      continue;
+    }
     if( event.samplePosition < propagation.samples.size() ){
       const auto& sample = propagation.samples[event.samplePosition];
       if( sample.useDynamicBinning or sample.binning.isSmoothed ){

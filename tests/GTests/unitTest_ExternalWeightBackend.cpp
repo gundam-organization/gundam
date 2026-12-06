@@ -3,8 +3,10 @@
 #ifdef GUNDAM_TEST_MPS_AVAILABLE
 #include "MpsBackend.h"
 #endif
+#include "AdditiveResponseSource.h"
 #include "ExternalWeightDialFactory.h"
 #include "ExternalWeightDispatcher.h"
+#include "Graph.h"
 #include "GundamGlobals.h"
 
 #include <gtest/gtest.h>
@@ -152,6 +154,53 @@ namespace {
 TEST(ExternalWeightBackend, Cpu) {
   Backends::CpuBackend backend;
   exerciseBackend(backend, false);
+}
+
+TEST(ExternalWeightBackend, CpuAdditiveResponseRefreshesOnPublicationAndMigrationChanges) {
+  using namespace Backends;
+  GundamGlobals::setNumberOfThreads(2);
+  auto view = makeExternalModel();
+  auto& model = view.propagation;
+  auto source = std::make_shared<AdditiveResponseSource>();
+  auto curve = std::make_shared<Graph>();
+  curve->buildDial(std::vector<DialUtils::DialPoint>{{0., 0.}, {1., 1.}});
+  source->origin = 1;
+  source->destinations = {1};
+  source->parameterIndices = {0};
+  source->curves.push_back({0, 1, std::move(curve)});
+  model.hasAdditiveResponse = true;
+  model.additiveResponseParameters = {1};
+  model.additiveResponseSources.push_back({std::move(source), 0});
+  model.events.back().additiveResponseSource = 0;
+  CpuBackend backend;
+  backend.build(view);
+
+  std::vector<double> first{.25, 3.};
+  std::vector<double> second{-.5};
+  PropagationInputs inputs;
+  inputs.parameters.values = {2., 1.};
+  inputs.externalWeights = {{first.data(), first.size(), 0, 1}, {second.data(), second.size(), 2, 1}};
+  auto check = [&](double eventWeight_, double coefficient_){
+    const auto token = backend.requestPropagation(inputs);
+    EXPECT_DOUBLE_EQ(backend.getEventWeightsHostView(token).back(), eventWeight_);
+    const double prediction = eventWeight_ * coefficient_;
+    EXPECT_DOUBLE_EQ(backend.getHistogramSumsHostView(token)[1], prediction);
+    EXPECT_DOUBLE_EQ(backend.getHistogramSumSquaresHostView(token)[1], prediction * prediction);
+  };
+  check(.5, 1.);
+  ++inputs.externalWeights[0].generation;
+  check(.5, 1.);
+  EXPECT_EQ(backend.getLastTimingSummary().eventWeightsStageSeconds, 0.);
+  inputs.parameters.values[1] = .5;
+  check(.5, .5);
+  EXPECT_EQ(backend.getLastTimingSummary().eventWeightsStageSeconds, 0.);
+  first[0] = .75;
+  ++inputs.externalWeights[0].generation;
+  check(1.5, .5);
+  inputs.parameters.values[0] = 4.;
+  check(3., .5);
+  backend.build(view);
+  check(3., .5);
 }
 
 #ifdef GUNDAM_TEST_MPS_AVAILABLE

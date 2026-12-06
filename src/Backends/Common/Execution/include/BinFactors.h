@@ -13,7 +13,8 @@ struct BinFactors {
   std::vector<std::uint32_t> offsets, dials;
 };
 
-inline bool isPublishedWeightDial(const BackendDialDescriptor& dial_) {
+template<typename Dial>
+inline bool isPublishedWeightDial(const Dial& dial_) {
   return dial_.type == BackendDialType::ExternalWeight or isTableDial(dial_.type);
 }
 

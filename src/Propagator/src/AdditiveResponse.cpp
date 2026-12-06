@@ -374,7 +374,7 @@ void AdditiveResponse::updateCoefficients(Source &source_, const std::vector<Dia
       source_.responses[i] = curve.dial->evalResponse(inputs_[curve.parameterIndex]);
     }
   }
-  migration_.evaluate(definition, source_.responses, _parameters_.size());
+  migration_.evaluate(definition, source_.responses.data(), _parameters_.size());
   auto& coefficients = source_.coefficients;
   coefficients.clear();
   if( migration_.Y <= 0. ){
@@ -552,7 +552,7 @@ void AdditiveResponse::evalGradient(const SampleSet& samples_, const EventDialCa
 
       if( not std::any_of(definition.parameterIndices.begin(), definition.parameterIndices.end(),
                           [&](int p){ return requested[p]; }) ){ continue; }
-      migration.evaluate(definition, source.responses, _parameters_.size());
+      migration.evaluate(definition, source.responses.data(), _parameters_.size());
       // At clipping boundaries, differentiate the inactive branch.
       if( migration.Y <= 0. ){ continue; }
       double yieldGradient{0.};

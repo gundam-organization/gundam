@@ -120,7 +120,9 @@ ENUM_FIELD( Indexed )
       if( not _compactDials_.empty() ){ return function_(_compactDials_); }
       return function_(_engineView_->propagation.dials);
     }
-    void calculateHistograms(Result& result_, const PropagationInputs& inputs_);
+    void calculateHistograms(Result& result_, const PropagationInputs& inputs_, bool reuseMoments_ = false);
+    void initializeAdditiveResponse();
+    [[nodiscard]] bool additiveParametersUnchanged(const ParameterSnapshot& parameters_) const;
     void applyAdditiveResponse(Result& result_, const ParameterSnapshot& parameters_);
     bool calculateFactoredHistograms(const PropagationInputs& inputs_);
     void ensureEventWeights() const;
@@ -205,11 +207,21 @@ ENUM_FIELD( Indexed )
     std::vector<CpuDialDescriptor> _compactDials_{};
     std::vector<std::uint8_t> _isCachedDialResponseValid_{};
     bool _isDialResponseCachePrimed_{false};
-    struct AdditiveYield {
-      double sumWeights{0.};
-      double sumSquares{0.};
+    struct AdditiveSourceCache {
+      std::size_t firstCurve{0};
+      std::size_t firstCoefficient{0};
+      bool hasYield{false};
     };
-    std::vector<AdditiveYield> _additiveYields_{};
+    std::vector<AdditiveSourceCache> _additiveSourceCache_{};
+    std::vector<double> _additiveCurveResponses_{}, _additiveCoefficients_{};
+    std::vector<double> _lastAdditiveParameterValues_{};
+    struct HistogramMoments {
+      double sum{0.};
+      double squares{0.};
+    };
+    std::vector<std::vector<HistogramMoments>> _threadAdditiveDestinations_{};
+    std::vector<std::uint32_t> _additiveHistogramSlots_{}, _additivePublishedDials_{};
+    bool _additiveMomentsValid_{false};
     std::vector<std::vector<double>> _threadHistogramSums_{};
     std::vector<std::vector<double>> _threadHistogramSumSquares_{};
     GenericToolbox::Time::Timer _cachedDialStageTimer_{};

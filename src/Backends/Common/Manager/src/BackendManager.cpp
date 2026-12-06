@@ -167,11 +167,11 @@ void Backends::BackendManager::materialize(OutputRequest outputRequest_) {
       const auto& eventBindings = _backendEngineLayout_->bindings.events;
       LogThrowIf(eventWeights.size() != model.events.size(), "Event weights host view size mismatch.");
       LogThrowIf(eventBindings.size() != model.events.size(), "Event bindings size mismatch.");
-      for( std::size_t iEvent = 0 ; iEvent < model.events.size() ; iEvent++ ){
-        const auto& event = model.events.at(iEvent);
-        auto* eventPtr = eventBindings.at(iEvent).event;
+      // EngineLayout packs result slots and host bindings in the same order.
+      for( std::size_t iEvent = 0; iEvent < eventBindings.size(); ++iEvent ){
+        auto* eventPtr = eventBindings[iEvent].event;
         LogThrowIf(eventPtr == nullptr, "Null event binding during backend materialization.");
-        eventPtr->getWeights().current = eventWeights.at(event.resultIndex);
+        eventPtr->getWeights().current = eventWeights[iEvent];
       }
       return;
     }
