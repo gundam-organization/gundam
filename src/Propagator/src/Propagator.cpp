@@ -15,7 +15,6 @@
 
 #include "GenericToolbox.Utils.h"
 
-#include <memory>
 #include <vector>
 
 std::vector<std::pair<std::string, std::string>> Propagator::getMonitorColumns() const {
@@ -30,6 +29,7 @@ std::vector<std::pair<std::string, std::string>> Propagator::getMonitorColumns()
 #endif
   columns.emplace_back("Re-weight", reweightTimer.toString());
   columns.emplace_back("histograms fill", refillHistogramTimer.toString());
+  if( hasAdditiveResponse() ){ columns.emplace_back("additive response", additiveResponseTimer.toString()); }
   return columns;
 }
 
@@ -41,6 +41,7 @@ void Propagator::configureImpl(){
   _config_.defineFields({
     {"sampleSetConfig", {"fitSampleSetConfig"}},
     {"parametersManagerConfig"},
+    {"additiveResponseConfig"},
     {"parameterInjection"},
     {"showNbEventParameterBreakdown"},
     {"showNbEventPerSampleParameterBreakdown"},
@@ -77,6 +78,13 @@ void Propagator::configureImpl(){
   _config_.fillValue(_parManager_.getConfig(), "parametersManagerConfig");
   _parManager_.configure();
 
+  _additiveResponse_ = AdditiveResponse();
+  if( _config_.hasField("additiveResponseConfig") ){
+    _additiveResponse_.configure(_config_.fetchValue<ConfigReader>("additiveResponseConfig"));
+    _additiveResponse_.prepare(_parManager_, _sampleSet_);
+  }
+  _dialManager_.setExternallyPropagatedParameters(_additiveResponse_.getParameterIndices());
+
   _dialManager_.setParametersManager(&_parManager_);
   _dialManager_.configure();
 
@@ -107,8 +115,18 @@ void Propagator::initializeImpl(){
   _sampleSet_.initialize();
   _dialManager_.setParametersManager(&_parManager_);
   _dialManager_.initialize();
+  _binningManager_ = {};
+  for( auto& sample : _sampleSet_.getSampleList() ){
+    sample.getHistogram().registerBinning(_binningManager_);
+  }
+  for( auto& collection : _dialManager_.getDialCollectionList() ){
+    collection.registerBinning(_binningManager_);
+  }
+  LogInfo << "Registered " << _binningManager_.size()
+          << " distinct binnings (including the empty binning if present)" << std::endl;
   _eventVariableResponseCache_.prepare(_sampleSet_, _dialManager_.getDialCollectionList());
 
+  if( hasAdditiveResponse() ){ _additiveResponse_.initialize(); }
   initializeThreads();
 
   _eventDialCache_.getGlobalEventReweightCap().isEnabled = not std::isnan(_eventDialCache_.getGlobalEventReweightCap().maxReweight);
@@ -186,12 +204,17 @@ void Propagator::throwStatErrors(){
 void Propagator::clearContent(){
   _eventVariableResponseCache_.invalidate();
 
+  _additiveResponse_.clearBindings();
+
   // clearing events in MC containers
   _sampleSet_.clearEventLists();
 
   // Keep static dial definitions and reset only load-dependent state.
   _dialManager_.setParametersManager(&_parManager_);
   _dialManager_.clearEventByEventDials();
+  for( auto& collection : _dialManager_.getDialCollectionList() ){
+    if( collection.getBinningId() == invalidBinningId ){ collection.registerBinning(_binningManager_); }
+  }
   _eventVariableResponseCache_.prepare(_sampleSet_, _dialManager_.getDialCollectionList());
 
   // Reset event associations while preserving the configured weight cap.
@@ -200,10 +223,14 @@ void Propagator::clearContent(){
   _eventDialCache_.getGlobalEventReweightCap() = reweightCap;
 
 }
+void Propagator::disableAdditiveResponse(){
+  _additiveResponse_ = AdditiveResponse();
+}
 void Propagator::buildDialCache(){
   _eventVariableResponseCache_.invalidate();
   _eventDialCache_.shrinkIndexedCache();
   _eventDialCache_.buildReferenceCache(_sampleSet_, _dialManager_.getDialCollectionList());
+  if( hasAdditiveResponse() ){ _additiveResponse_.bind(_sampleSet_); }
   _dialManager_.invalidateInputBuffers();
   _eventVariableResponseCache_.build(_dialManager_.getDialCollectionList());
 }
@@ -215,17 +242,23 @@ void Propagator::propagateParameters(){
   static_cast<void>(result.get());
 }
 
-std::future<bool> Propagator::applyParameters(){
+void Propagator::preparePropagation(bool updateEventVariables_){
   // Make sure the dial state is updated before reweighting and filling the
   // histograms.  This has to be done before the GPU and CPU calculations, and
   // should be shared for both.
   if( _enableEigenToOrigInPropagate_ ){ _parManager_.convertEigenToOrig(); }
   _dialManager_.updateDialState();
-  _eventVariableResponseCache_.update(_eventDialCache_, _sampleSet_, _threadPool_);
+  if( updateEventVariables_ ){ _eventVariableResponseCache_.update(_eventDialCache_, _sampleSet_, _threadPool_); }
+}
+
+std::future<bool> Propagator::applyParameters(){
+  preparePropagation();
 
 #ifdef GUNDAM_USING_CACHE_MANAGER
   // Trigger the reweight on the GPU.  This will fill the histograms, but most
   // of the time, leaves the event weights on the GPU.
+  LogThrowIf(hasAdditiveResponse() and Cache::Manager::IsCacheManagerEnabled(),
+      "Additive RF is not implemented for CacheManager. Use the original CPU propagation engine.");
   std::future<bool> cacheManager = Cache::Manager::Fill(getSampleSet(),getEventDialCache());
   if (cacheManager.valid() and not Cache::Manager::IsForceCpuCalculation()) {
     return cacheManager;  // The cacheManager future could be returned.
@@ -237,6 +270,10 @@ std::future<bool> Propagator::applyParameters(){
   // done.
   this->reweightEvents(false);
   this->refillHistograms();
+  if( hasAdditiveResponse() ){
+    auto timer{additiveResponseTimer.scopeTime()};
+    _additiveResponse_.apply(_sampleSet_, _threadPool_);
+  }
 
 #ifdef GUNDAM_USING_CACHE_MANAGER
   if (cacheManager.valid() and Cache::Manager::IsForceCpuCalculation()) {

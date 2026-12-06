@@ -14,10 +14,11 @@ def write_input(path):
     import uproot
 
     with uproot.recreate(path) as output:
-        tree = output.mktree("events", {"raw": "float64", "weight": "float64"})
+        tree = output.mktree("events", {"raw": "float64", "weight": "float64", "identifier": "int64"})
         tree.extend({
             "raw": array("d", [-1, 0.25, 0.75, 2, 3]),
             "weight": array("d", [1, 2, 0, 3, 4]),
+            "identifier": array("q", [2**60 + entry for entry in range(5)]),
         })
 
 
@@ -51,6 +52,7 @@ likelihoodInterfaceConfig:
         allowMultipleSamplesPerEntry: true
         filePathList: ["{path}"]
         nominalWeightFormula: "weight"
+        additionalLeavesStorage: [identifier]
         variableDict:
           - {{name: X, expr: "raw + 10"}}
           - {{name: Y, expr: "2 * raw + 30"}}
@@ -92,6 +94,7 @@ likelihoodInterfaceConfig:
             entry = event.getIndices().entry
             assert event.getIndices().bin == (0 if entry == 1 else -1)
             assert event.getWeights().base == weights[entry]
+            assert event.getVariables().fetchVariable("identifier").getValue() == 2**60 + entry
             if dynamic:
                 variables = event.getVariables()
                 assert variables.fetchVariable("X").getVarAsDouble() == raw_values[entry] + 10

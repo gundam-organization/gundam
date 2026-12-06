@@ -67,6 +67,9 @@ public:
 
   // Management
   [[nodiscard]] bool isOverlapping(const Bin& other_) const;
+  [[nodiscard]] bool hasHalfOpenRanges() const{ return _includeLowerBoundVal_ and not _includeHigherBoundVal_; }
+  [[nodiscard]] std::size_t getMembershipHash() const;
+  [[nodiscard]] bool hasSameMembership(const Bin& other_) const;
   [[nodiscard]] bool isInBin(const std::vector<double>& valuesList_) const;
   [[nodiscard]] bool isVariableSet(const std::string& variableName_) const;
   [[nodiscard]] bool isBetweenEdges(const std::string& variableName_, double value_) const;

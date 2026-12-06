@@ -73,14 +73,14 @@ void SampleSet::initializeImpl() {
 }
 
 void SampleSet::clearEventLists(){
-  for( auto& sample : _sampleList_ ){ sample.getEventList().clear(); }
+  for( auto& sample : _sampleList_ ){ sample.clearEventList(); }
 }
 
 std::vector<std::string> SampleSet::fetchRequestedVariablesForIndexing() const{
   std::vector<std::string> out;
   for (auto &sample: _sampleList_) {
     for (auto &binContext: sample.getHistogram().getBinContextList()) {
-      for (auto &edges: binContext.bin.getEdgesList()) { GenericToolbox::addIfNotInVector(edges.varName, out); }
+      for (auto &edges: binContext.getBin().getEdgesList()) { GenericToolbox::addIfNotInVector(edges.varName, out); }
     }
   }
   return out;

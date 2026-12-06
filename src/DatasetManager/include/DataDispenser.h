@@ -65,6 +65,7 @@ protected:
   void loadFromHistContent();
 
   // utils
+  void selectLoadThreadCount();
   void checkFileDescriptorLimit() const;
   [[nodiscard]] int getNbParallelCpu() const;
   [[nodiscard]] const std::string& getVariableExpression(const std::string& variable_) const;
@@ -73,8 +74,9 @@ protected:
   // multi-thread
   void eventSelectionFunction(int iThread_);
 
-  void runEventFillThreads(int iThread_);
-  void loadEvent(int iThread_);
+  class BinningLookup;
+  void runEventFillThreads(int iThread_, const std::vector<BinningLookup>& binnings_);
+  void loadEvent(int iThread_, const std::vector<BinningLookup>& binnings_);
 
   std::vector<ThreadSharedData> threadSharedDataList{};
 
@@ -91,6 +93,7 @@ private:
   const PlotGenerator* _plotGeneratorPtr_{nullptr};
 
   // multi-threading
+  int _nbThreadsForLoad_{0}; // zero keeps the configured thread limit
   GenericToolbox::NoCopyWrapper<std::mutex> _mutex_{};
 
 };
