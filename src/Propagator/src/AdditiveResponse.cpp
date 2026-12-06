@@ -298,6 +298,7 @@ void AdditiveResponse::clearBindings(){
   for( auto &response: _samples_ ){
     response.yieldIndexByEvent.clear();
     response.boundSources.clear();
+    response.yields.clear();
   }
 }
 
@@ -459,11 +460,6 @@ void AdditiveResponse::apply(SampleSet &samples_, GenericToolbox::ParallelWorker
     _lastParameterValues_.clear();
     updateChangedCoefficients(changed, threadPool_);
   }
-  struct WeightedYield {
-    double W{0.};
-    double varianceW{0.};
-  };
-  std::vector<WeightedYield> yields;
   std::vector<double> variances;
   for( auto &response: _samples_ ) {
     if( response.boundSources.empty() ){ continue; }
@@ -471,6 +467,7 @@ void AdditiveResponse::apply(SampleSet &samples_, GenericToolbox::ParallelWorker
     auto &contents = sample.getHistogram().getBinContentList();
 
     // Read event weights in sample storage order, accumulating into compact source-group bins.
+    auto &yields = response.yields;
     yields.assign(response.boundSources.size(), {});
     variances.assign(contents.size(), 0.);
     for( auto &content: contents ){ content.sumWeights = 0.; }
@@ -514,47 +511,66 @@ void AdditiveResponse::apply(SampleSet &samples_, GenericToolbox::ParallelWorker
 
 void AdditiveResponse::evalGradient(const SampleSet& samples_, const EventDialCache& cache_,
     const std::vector<std::vector<BinGradient>>& binGradients_,
-    std::vector<double>& eventScales_, ParameterGradient& gradient_) const{
+    std::vector<double>& eventScales_, ParameterGradient& gradient_, GenericToolbox::ParallelWorker& threadPool_) const{
   const auto inputs = makeInputs();
   const auto &samples = samples_.getSampleList();
-  struct SourceGradient {
-    double W{0.};
-    double varianceW{0.};
-    double weightScale{0.};
-    double varianceScale{0.};
+  struct EventScale {
+    double weight{0.};
+    double variance{0.};
+  };
+  struct GradientJob {
+    const SampleResponse* response;
+    std::size_t sourceIndex;
+    std::size_t curveOffset;
   };
   std::vector<const SampleResponse*> responses(samples.size(), nullptr);
-  std::vector<std::vector<SourceGradient>> sourceGradients(samples.size());
-  EvaluationBuffer migration;
-  std::vector<double> coefficientGradients;
-  std::vector<double> diagonalGradients;
+  std::vector<std::vector<EventScale>> sourceScales(samples.size());
+  std::vector<GradientJob> jobs;
+  std::size_t curveCount{0};
   for( const auto &response: _samples_ ){
-    const auto &binGradients = binGradients_.at(response.index);
-    if( binGradients.empty() or response.boundSources.empty() ){ continue; }
+    if( binGradients_.at(response.index).empty() or response.boundSources.empty() ){ continue; }
     responses[response.index] = &response;
-    auto &groups = sourceGradients[response.index];
-    groups.resize(response.boundSources.size());
-    const auto &events = samples[response.index].getEventList();
-    for( std::size_t i = 0; i < events.size(); ++i ){
-      const auto index = response.yieldIndexByEvent[i];
-      if( index < 0 ){ continue; }
-      const double weight = events[i].getEventWeight();
-      groups[index].W += weight;
-      groups[index].varianceW += weight * weight;
-    }
-    migration.uByDestination.resize(binGradients.size());
-    coefficientGradients.resize(binGradients.size());
+    sourceScales[response.index].resize(response.boundSources.size());
     for( auto index: response.boundSources ){
-      const auto &[key, source] = response.sources[index];
+      jobs.push_back({&response, index, curveCount});
+      curveCount += response.sources[index].second.curves.size();
+    }
+  }
+  if( jobs.empty() ){ return; }
+
+  std::vector<bool> requested;
+  requested.reserve(_parameters_.size());
+  for( const auto* parameter: _parameters_ ){ requested.push_back(gradient_.values.count(parameter) != 0); }
+  const int threads = threadPool_.getNbThreads();
+  std::vector<std::vector<double>> partials(threads, std::vector<double>(_parameters_.size(), 0.));
+  const auto &eventCache = cache_.getCache();
+  auto evaluateSources = [&](int thread_){
+    auto &partial = partials[thread_];
+    const auto bounds = GenericToolbox::ParallelWorker::getThreadBoundIndices(thread_, threads, curveCount);
+    auto compareOffset = [](const GradientJob &job_, std::size_t offset_){ return job_.curveOffset < offset_; };
+    const auto first = std::lower_bound(jobs.cbegin(), jobs.cend(), bounds.beginIndex, compareOffset);
+    const auto last = std::lower_bound(first, jobs.cend(), bounds.endIndex, compareOffset);
+    EvaluationBuffer migration;
+    std::vector<double> coefficientGradients;
+    std::vector<double> diagonalGradients;
+    for( auto job = first; job != last; ++job ){
+      const auto &response = *job->response;
+      const auto &binGradients = binGradients_[response.index];
+      const auto &[key, source] = response.sources[job->sourceIndex];
       const int sInitial = key.first;
-      auto &group = groups[source.yieldIndex];
+      auto &scales = sourceScales[response.index][source.yieldIndex];
+      const auto &[W, varianceW] = response.yields[source.yieldIndex];
+      coefficientGradients.resize(binGradients.size());
       for( const auto &[sDestination, M]: source.coefficients ){
         const auto &bin = binGradients[sDestination];
-        group.weightScale += bin.sumWeights * M;
-        group.varianceScale += bin.varianceTwice * M * M;
-        coefficientGradients[sDestination] = bin.sumWeights * group.W + bin.varianceTwice * M * group.varianceW;
+        scales.weight += bin.sumWeights * M;
+        scales.variance += bin.varianceTwice * M * M;
+        coefficientGradients[sDestination] = bin.sumWeights * W + bin.varianceTwice * M * varianceW;
       }
 
+      if( not std::any_of(source.parameterIndices.begin(), source.parameterIndices.end(),
+                          [&](int p){ return requested[p]; }) ){ continue; }
+      migration.uByDestination.resize(binGradients.size());
       evaluateMigration(source, sInitial, migration);
       // At clipping boundaries, differentiate the inactive branch.
       if( migration.Y <= 0. ){ continue; }
@@ -566,7 +582,7 @@ void AdditiveResponse::evalGradient(const SampleSet& samples_, const EventDialCa
       diagonalGradients.assign(_parameters_.size(), 0.);
       for( const auto &curve: source.curves ){
         const int p = curve.parameterIndex;
-        if( gradient_.values.count(_parameters_[p]) == 0 ){ continue; }
+        if( not requested[p] ){ continue; }
         double derivative = yieldGradient * migration.Y / migration.sumRByParameter[p];
         const int sDestination = curve.destination;
         if( sDestination != sInitial and migration.uByDestination[sDestination] > 0. ){
@@ -578,27 +594,39 @@ void AdditiveResponse::evalGradient(const SampleSet& samples_, const EventDialCa
         }
         LogThrowIf(not curve.dial->hasAnalyticGradient(),
                    "Analytic gradient is unavailable for Additive RF dial " << curve.dial->getDialTypeName());
-        gradient_.addValue(_parameters_[p], derivative * curve.dial->evalGradient(inputs[p], 0));
+        partial[p] += derivative * curve.dial->evalGradient(inputs[p], 0);
       }
       for( const auto &curve: source.curves ){
         const int p = curve.parameterIndex;
         if( curve.destination == sInitial and diagonalGradients[p] != 0. and migration.diagonalRByParameter[p] > 0. ){
-          gradient_.addValue(_parameters_[p], diagonalGradients[p] * curve.dial->evalGradient(inputs[p], 0));
+          partial[p] += diagonalGradients[p] * curve.dial->evalGradient(inputs[p], 0);
         }
       }
     }
-  }
+  };
+  threadPool_.runJob(evaluateSources);
 
-  for( std::size_t i = 0; i < cache_.getCache().size(); ++i ){
-    const auto* event = cache_.getCache()[i].event;
-    if( event == nullptr ){ continue; }
-    const int sample = event->getIndices().sample;
-    if( sample < 0 or std::size_t(sample) >= responses.size() or responses[sample] == nullptr ){ continue; }
-    // Reference-cache events point into the corresponding sample's event list.
-    const auto offset = event - samples[sample].getEventList().data();
-    const int index = responses[sample]->yieldIndexByEvent[offset];
-    if( index < 0 ){ continue; }
-    const auto &group = sourceGradients[sample][index];
-    eventScales_[i] = group.weightScale + group.varianceScale * event->getEventWeight();
+  // Reference-cache events point into the corresponding sample's event list.
+  std::vector<const Event*> firstEvents;
+  firstEvents.reserve(samples.size());
+  for( const auto &sample: samples ){ firstEvents.push_back(sample.getEventList().data()); }
+  threadPool_.runJob([&](int thread_){
+    const auto bounds = GenericToolbox::ParallelWorker::getThreadBoundIndices(thread_, threads, eventCache.size());
+    for( auto i = bounds.beginIndex; i < bounds.endIndex; ++i ){
+      const auto* event = eventCache[i].event;
+      if( event == nullptr ){ continue; }
+      const int sample = event->getIndices().sample;
+      if( sample < 0 or std::size_t(sample) >= responses.size() or responses[sample] == nullptr ){ continue; }
+      const auto offset = event - firstEvents[sample];
+      const int index = responses[sample]->yieldIndexByEvent[offset];
+      if( index < 0 ){ continue; }
+      const auto &scales = sourceScales[sample][index];
+      eventScales_[i] = scales.weight + scales.variance * event->getEventWeight();
+    }
+  });
+  for( const auto &partial: partials ){
+    for( std::size_t p = 0; p < partial.size(); ++p ){
+      if( requested[p] ){ gradient_.addValue(_parameters_[p], partial[p]); }
+    }
   }
 }

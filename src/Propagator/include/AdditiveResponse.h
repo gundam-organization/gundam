@@ -32,7 +32,7 @@ public:
   };
   void evalGradient(const SampleSet& samples_, const EventDialCache& cache_,
       const std::vector<std::vector<BinGradient>>& binGradients_,
-      std::vector<double>& eventScales_, ParameterGradient& gradient_) const;
+      std::vector<double>& eventScales_, ParameterGradient& gradient_, GenericToolbox::ParallelWorker& threadPool_) const;
   [[nodiscard]] const std::vector<std::string>& getBinningVariables(int sampleIndex_) const;
   [[nodiscard]] int findResponseBin(const Event& event_) const;
   [[nodiscard]] const auto& getParameterIndices() const{ return _parameterIndices_; }
@@ -58,6 +58,10 @@ private:
   };
   using SourceKey = std::pair<int, int>;
 
+  struct WeightedYield {
+    double W{0.};
+    double varianceW{0.};
+  };
   struct SampleResponse {
     std::string name;
     std::string filePath;
@@ -72,6 +76,7 @@ private:
     std::vector<std::vector<int>> responseBinsByRecoBin;
     std::vector<int> yieldIndexByEvent;
     std::vector<std::size_t> boundSources;
+    std::vector<WeightedYield> yields;
   };
 
   struct EvaluationBuffer {
