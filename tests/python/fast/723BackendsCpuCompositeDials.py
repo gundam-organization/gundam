@@ -10,7 +10,10 @@ from importlib import import_module
 from pathlib import Path
 
 sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'helpers'))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from StrictZip import strict_zip
+
 helpers = import_module('470DialsComposite')
 
 
@@ -117,7 +120,7 @@ def compare_multiple_outputs(path, traversal=None, backendType='CPU', backendCon
             minimizer.evalFit(point)
         for engine in engines:
             engine.evaluateLikelihood()
-        for reference, actual in zip(*(event_state(engine) for engine in engines), strict=True):
+        for reference, actual in strict_zip(*(event_state(engine) for engine in engines)):
             for expected, value in zip(reference, actual):
                 helpers.close(value, expected)
 
