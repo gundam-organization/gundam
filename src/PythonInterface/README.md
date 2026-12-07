@@ -67,7 +67,8 @@ export PYTHONPATH="$INSTALL_DIR/gundam/lib:$PYTHONPATH"
 ```
 
 With `-D WITH_GUNFLOWS=ON`, `make install` also installs the `submodules/gunflows` package into `lib` and its
-commands (`gunFlowsTrainer`) into `bin`. Its dependencies (torch, normflows, hydra-core, ...) must be in your Python.
+commands (`gunFlowsTrainer`) into `bin`, without its dependencies (torch, normflows, hydra-core, ...). Install them
+once in your Python with `python -m pip install $REPO_DIR/gundam/submodules/gunflows`.
 
 ## Running
 
