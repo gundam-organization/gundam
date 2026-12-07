@@ -91,7 +91,8 @@ size_t Sample::getNbBinnedEvents() const{
       });
 }
 
-void Sample::reserveEventMemory(size_t dataSetIndex_, size_t nEvents, const Event &eventBuffer_) {
+void Sample::reserveEventMemory(size_t dataSetIndex_, size_t nEvents, const Event &eventBuffer_,
+                                bool compactVariables_) {
   // adding one dataset:
   _loadedDatasetList_.emplace_back();
 
@@ -101,7 +102,19 @@ void Sample::reserveEventMemory(size_t dataSetIndex_, size_t nEvents, const Even
   datasetProperties.eventOffSet = _eventList_.size();
   datasetProperties.eventNb = nEvents;
 
-  _eventList_.resize(datasetProperties.eventOffSet + datasetProperties.eventNb, eventBuffer_);
+  auto columns = compactVariables_ ? eventBuffer_.getVariables().allocateColumns(nEvents) : nullptr;
+  const auto end = datasetProperties.eventOffSet + datasetProperties.eventNb;
+  if( columns == nullptr ){
+    _eventList_.resize(end, eventBuffer_);
+    return;
+  }
+  _eventList_.resize(end);
+  for( size_t row = 0; row < nEvents; ++row ){
+    auto& event = _eventList_[datasetProperties.eventOffSet + row];
+    event.getIndices() = eventBuffer_.getIndices();
+    event.getWeights() = eventBuffer_.getWeights();
+    event.getVariables().bindColumns(*eventBuffer_.getVariables().getNameListPtr(), columns, row);
+  }
 }
 void Sample::shrinkEventList(size_t newTotalSize_){
 
