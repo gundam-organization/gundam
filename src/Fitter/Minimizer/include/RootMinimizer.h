@@ -72,6 +72,7 @@ protected:
 
 private:
   void updateFitParameterFixedStates();
+  [[nodiscard]] std::string getBestFitParametersAtLimits() const;
 
   // Dump the Math::Minimizer table of parameter settings.  This is mostly
   // useful for debugging.

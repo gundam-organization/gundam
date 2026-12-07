@@ -376,6 +376,9 @@ void RootMinimizer::minimize(){
 
   LogInfo << getMonitor().convergenceMonitor.generateMonitorString(); // lasting printout
   LogInfo << "Minimization ended after " << nbMinimizeCalls << " calls." << std::endl;
+  const auto parametersAtLimits = getBestFitParametersAtLimits();
+  LogWarningIf(not parametersAtLimits.empty())
+      << "Post-fit parameters at their limits:" << parametersAtLimits << std::endl;
   if(_minimizerType_ == "Minuit" or _minimizerType_ == "Minuit2") LogInfo << "Status code: " << GundamUtils::minuitStatusCodeStr.at(postfitCache.status) << std::endl;
   else LogInfo << "Status code: " << postfitCache.status << std::endl;
   if(_minimizerType_ == "Minuit" or _minimizerType_ == "Minuit2") LogInfo << "Covariance matrix status code: " << GundamUtils::covMatrixStatusCodeStr.at(postfitCache.covarianceStatus) << std::endl;
@@ -509,6 +512,11 @@ void RootMinimizer::calcErrors(){
 
   // Probe the point reported by the minimizer, independently of its last FCN call.
   updateBestfitPointCache();
+  if( _errorAlgo_ == "Hesse" ){
+    const auto parametersAtLimits = getBestFitParametersAtLimits();
+    LogThrowIf(not parametersAtLimits.empty(),
+        "Cannot run HESSE with post-fit parameters at their limits:" << parametersAtLimits);
+  }
   updateCacheToBestfitPoint();
   checkFlatDirections();
 
@@ -1612,6 +1620,40 @@ void RootMinimizer::writePostFitData( TDirectory* saveDir_) {
 
   } // parSet
 }
+std::string RootMinimizer::getBestFitParametersAtLimits() const{
+  std::ostringstream summary;
+  summary << std::setprecision(std::numeric_limits<double>::max_digits10);
+  for( std::size_t iPar = 0; iPar < postfitCache.bestfitPoint.size(); ++iPar ){
+    if( _rootMinimizer_->IsFixedVariable(iPar) ){ continue; }
+    const auto& par = *getMinimizerFitParameterPtr()[iPar];
+    const auto& limits = par.getParameterLimits();
+    const double fitValue = postfitCache.bestfitPoint[iPar];
+    if( limits.isUnbounded() or not std::isfinite(fitValue) ){ continue; }
+
+    // Compare in the coordinates used by ROOT to avoid rounding from denormalization.
+    auto fitLimits = limits;
+    double fitStep = par.getStepSize();
+    if( useNormalizedFitSpace() ){
+      fitLimits.min = ParameterSet::toNormalizedParValue(limits.min, par);
+      fitLimits.max = ParameterSet::toNormalizedParValue(limits.max, par);
+      fitStep = ParameterSet::toNormalizedParRange(fitStep, par);
+    }
+    // Minuit's internal transformation can return a point slightly inside a bound.
+    const double scale = std::isfinite(fitLimits.min) and std::isfinite(fitLimits.max)
+        ? fitLimits.max - fitLimits.min : std::abs(fitStep);
+    const double tolerance = 1.e-6 * scale;
+    const auto atLimit = [&](double limit_){
+      return std::isfinite(limit_) and
+          (fitValue == limit_ or std::abs(fitValue - limit_) <= tolerance);
+    };
+    if( atLimit(fitLimits.min) or atLimit(fitLimits.max) ){
+      const double value = useNormalizedFitSpace() ? ParameterSet::toRealParValue(fitValue, par) : fitValue;
+      summary << "\n  " << par.getFullTitle() << " (value " << value << ", limits " << limits << ")";
+    }
+  }
+  return summary.str();
+}
+
 void RootMinimizer::updateCacheToBestfitPoint(){
   LogThrowIf(postfitCache.bestfitPoint.empty(), "Best-fit point cache is empty.");
 
