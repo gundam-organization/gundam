@@ -278,6 +278,7 @@ void RootMinimizer::dumpMinuit2State() {
 void RootMinimizer::minimize(){
   // calling the common routine
   this->MinimizerBase::minimize();
+  updateFitParameterSettings(); // start from the current parameter values (e.g. thrown by throwMcBeforeFit after initialize())
   updateFitParameterFixedStates();
   LogWarningIf(isCheckFlatDirectionsBeforeMinimizeEnabled() and checkFlatDirections() > 0)
   << "Flat LLH directions were detected, the fit might fail."
