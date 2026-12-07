@@ -11,6 +11,7 @@ import uproot
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "helpers"))
 from CalcXsec import executable
+from StrictZip import strict_zip
 
 
 RESPONSE_BINNING = {"binningDefinition": [
@@ -170,8 +171,8 @@ def test_response(path, inclusive=False, tree_binning=False, split_path=False):
         fraction = (1. - .25 * q) / (1. + off)
         unaffected = [0., 1.] if inclusive else [1., 1.]
         source_yield, source_variance = (5., 9.) if inclusive else (4., 8.)
-        for content, error, coefficient, background in zip(
-                contents, errors, [fraction, fraction * off], unaffected, strict=True):
+        for content, error, coefficient, background in strict_zip(
+                contents, errors, [fraction, fraction * off], unaffected):
             assert math.isclose(content, background + source_yield * coefficient, abs_tol=1e-12)
             assert math.isclose(error, math.sqrt(background + source_variance * coefficient**2), abs_tol=1e-12)
 
@@ -200,8 +201,8 @@ def test_coefficient_cache(path):
         off = .5 * shift / (1. - .5 * shift + 1e-4) + .25 / (.5 + 1e-4)
         fraction = .75 / (1. + off)
         # A second source in bin 1 has a diagonal response to p only.
-        for bin_content, coefficient, background in zip(
-                histogram.getBinContentList(), [fraction, fraction * off], [1., 1. - .5 * shift], strict=True):
+        for bin_content, coefficient, background in strict_zip(
+                histogram.getBinContentList(), [fraction, fraction * off], [1., 1. - .5 * shift]):
             assert math.isclose(bin_content.sumWeights, background + 2. * normalization * coefficient, abs_tol=1e-12)
             variance = background**2 + 2. * (normalization * coefficient)**2
             assert math.isclose(bin_content.sqrtSumSqWeights, math.sqrt(variance), abs_tol=1e-12)
@@ -244,13 +245,13 @@ def test_gradient(path, dial_type, tree_binning=False):
     parameters = likelihood.getModelPropagator().getParametersManager().getParameterSetsList()[0].getParameterList()
 
     for values in ((.33, .57, 1.4), (1.2, .43, .8)):
-        for parameter, value in zip(parameters, values, strict=True):
+        for parameter, value in strict_zip(parameters, values):
             parameter.setParameterValue(value)
         gradient = GUNDAM.ParameterGradient()
         for parameter in parameters:
             gradient.resetValue(parameter)
         likelihood.evalGradient(gradient)
-        for parameter, value in zip(parameters, values, strict=True):
+        for parameter, value in strict_zip(parameters, values):
             step = 1e-5
             parameter.setParameterValue(value + step)
             likelihood.propagateAndEvalLikelihood()
