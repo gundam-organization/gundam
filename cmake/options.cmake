@@ -19,6 +19,7 @@ option( WITH_CACHE_MANAGER "Enable compiling of the cache manager (required for 
 option( WITH_CUDA_LIB "Enable CUDA language check (Cache::Manager requires a GPU if CUDA is found)." OFF )
 option( WITH_MINUIT2_MISSING "Allow MINUIT2 to be missing" OFF )
 option( WITH_PYTHON_INTERFACE "Compile the python interface modules" OFF )
+option( WITH_GUNFLOWS "At install, pip-install the gunflows submodule (no dependencies) into lib, its commands into bin" OFF )
 set( GUNDAM_PYTHON_VERSIONS "AUTO" CACHE STRING "Python interfaces: AUTO (three newest usable versions in PATH), or a semicolon-separated list of versions/executable paths." )
 option( WITH_ASAN "Enable AddressSanitizer instrumentation." OFF )
 option( WITH_TESTS "Build CMake tests." ON )

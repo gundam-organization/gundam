@@ -118,3 +118,13 @@ set(gundamTestPythonTarget "${gundamTestPythonTarget}" PARENT_SCOPE)
 
 set(gundamTestPythonCandidates "${gundamTestPythonCandidates}" PARENT_SCOPE)
 set(gundamTestPythonVersions "${pythonBuiltVersions}" PARENT_SCOPE)
+
+if(WITH_GUNFLOWS)
+  install(CODE "
+    execute_process(COMMAND \"${gundamTestPython}\" -m pip install --no-deps --upgrade --target \"\${CMAKE_INSTALL_PREFIX}/lib\" \"${CMAKE_SOURCE_DIR}/submodules/gunflows\" RESULT_VARIABLE pipResult)
+    if(pipResult)
+      message(FATAL_ERROR \"pip install of submodules/gunflows failed\")
+    endif()
+    file(GLOB gunflowsCommands \"\${CMAKE_INSTALL_PREFIX}/lib/bin/*\")
+    file(COPY \${gunflowsCommands} DESTINATION \"\${CMAKE_INSTALL_PREFIX}/bin\")")
+endif()
