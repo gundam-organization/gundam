@@ -126,13 +126,15 @@ void EventDialCache::buildReferenceCache( SampleSet& sampleSet_, std::vector<Dia
       cacheEntry.dialResponseCacheList.reserve( countValidDials(indexCache.dials) );
 
       std::unordered_map<size_t, std::shared_ptr<DialInterface>> boundInterfaces;
-      auto bindInterface = [&](auto&& bindInterface_, size_t collectionIndex_, size_t interfaceIndex_) -> DialInterface* {
+      auto bindInterface = [&](auto&& bindInterface_, size_t collectionIndex_, size_t interfaceIndex_,
+                               bool asCompositeNode_) -> DialInterface* {
         auto found = boundInterfaces.find(collectionIndex_);
         if( found != boundInterfaces.end() ){ return found->second.get(); }
         auto& collection = dialCollectionList_.at(collectionIndex_);
         auto* interface = &collection.getDialInterfaceList().at(interfaceIndex_);
         std::unique_ptr<DialBase> dial;
         if( const auto& definition = collection.getEventFormulaDefinition() ){
+          if( asCompositeNode_ ){ return interface; }
           dial = std::make_unique<EventFormula>(interface->getDialBaseRef(), definition,
                                                *cacheEntry.event, collection.getEventInputMirrorEdges());
         }
@@ -145,7 +147,9 @@ void EventDialCache::buildReferenceCache( SampleSet& sampleSet_, std::vector<Dia
                        "Composite: missing node " << dialCollectionList_.at(childIndex_)
                            .getConfig().fetchValue<std::string>("name") << " (collection " << childIndex_
                        << ") on event " << *cacheEntry.event);
-            return bindInterface_(bindInterface_, childIndex_, selected->interfaceIndex);
+            return bindInterface_(bindInterface_, childIndex_, selected->interfaceIndex, true);
+          }, cacheEntry.event, [&](int childIndex_) -> const DialCollection& {
+            return dialCollectionList_.at(childIndex_);
           });
           dial = std::move(bound);
         }
@@ -180,7 +184,7 @@ void EventDialCache::buildReferenceCache( SampleSet& sampleSet_, std::vector<Dia
           LogThrow("DEV ERROR: Please report this issue to github!! This should not happen");
         }
 
-        auto* interface = bindInterface(bindInterface, dialIndex.collectionIndex, dialIndex.interfaceIndex);
+        auto* interface = bindInterface(bindInterface, dialIndex.collectionIndex, dialIndex.interfaceIndex, false);
         auto bound = boundInterfaces.find(dialIndex.collectionIndex);
         if( bound != boundInterfaces.end() ){
           // Child interfaces are needed only while binding. Composite nodes
