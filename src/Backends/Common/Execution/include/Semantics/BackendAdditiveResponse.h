@@ -10,21 +10,25 @@
 #endif
 
 namespace Backends::AdditiveSemantics {
-  template<typename S> GUNDAM_ADDITIVE_INLINE void gatherDestination(
-      DeviceIndex bin_, GUNDAM_ADDITIVE_DEVICE const DeviceIndex* offsets_,
+  template<typename S> struct DestinationMoments { S sum, square; };
+
+  template<typename S> GUNDAM_ADDITIVE_INLINE DestinationMoments<S> gatherDestination(
+      DeviceIndex bin_, DeviceIndex lane_, DeviceIndex width_,
+      GUNDAM_ADDITIVE_DEVICE const DeviceIndex* offsets_,
       GUNDAM_ADDITIVE_DEVICE const DeviceIndex* indices_, GUNDAM_ADDITIVE_DEVICE const DeviceAdditiveEdge* edges_,
       GUNDAM_ADDITIVE_DEVICE const S* coefficients_, GUNDAM_ADDITIVE_DEVICE const S* sums_,
-      GUNDAM_ADDITIVE_DEVICE const S* squares_, GUNDAM_ADDITIVE_DEVICE S* prediction_,
-      GUNDAM_ADDITIVE_DEVICE S* predictionSquares_) {
-    S sum = sums_[bin_], square = squares_[bin_];
-    for( DeviceIndex i = offsets_[bin_]; i < offsets_[bin_+1]; ++i ){
-      const auto edge = indices_[i], source = edges_[edge].source;
+      GUNDAM_ADDITIVE_DEVICE const S* squares_) {
+    DestinationMoments<S> moments{S(0), S(0)};
+    const auto first = offsets_[bin_], end = offsets_[bin_ + 1];
+    for( DeviceIndex i = lane_; i < end - first; ){
+      const auto edge = indices_[first + i], source = edges_[edge].source;
       const S coefficient = coefficients_[edge];
-      sum += coefficient * sums_[source];
-      square += coefficient * coefficient * squares_[source];
+      moments.sum += coefficient * sums_[source];
+      moments.square += coefficient * coefficient * squares_[source];
+      if( end - first - i <= width_ ){ break; }
+      i += width_;
     }
-    prediction_[bin_] = sum;
-    predictionSquares_[bin_] = square;
+    return moments;
   }
 
   template<typename S> GUNDAM_ADDITIVE_INLINE void pullbackSource(

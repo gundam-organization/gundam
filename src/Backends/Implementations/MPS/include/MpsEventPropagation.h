@@ -7,6 +7,8 @@
 #include "EventStateCache.h"
 #include "PropagationResult.h"
 
+#include "GenericToolbox.Thread.h"
+
 #import <Metal/Metal.h>
 
 #include <array>
@@ -74,6 +76,7 @@ namespace Backends {
     std::size_t _dialCount_{0};
     DevicePropagationModel _packed_{};
     DeviceAdditiveResponse _additive_{};
+    GenericToolbox::ParallelWorker _additiveWorkers_{};
     EventStateCache _cache_{};
     EventState _state_{};
     std::vector<std::uint64_t> _externalGenerations_{};

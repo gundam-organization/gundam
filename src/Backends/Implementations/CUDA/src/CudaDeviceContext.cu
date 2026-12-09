@@ -11,8 +11,11 @@
 #include "PropagationInputs.h"
 #include "EventStateCache.h"
 #include "DeviceAdditiveResponse.h"
+#include "GundamGlobals.h"
 #include "Semantics/BackendAdditiveResponse.h"
 #include "Semantics/BackendVariableResponse.h"
+
+#include "GenericToolbox.Thread.h"
 
 #include <cuda_runtime.h>
 #include <thrust/sort.h>
@@ -32,6 +35,9 @@
 
 namespace {
   constexpr unsigned int blockSize = Backends::cudaResponseBlockSize;
+  constexpr unsigned int additiveWarpSize = 32;
+  constexpr unsigned int additiveWarpsPerBlock = blockSize / additiveWarpSize;
+  static_assert(blockSize % additiveWarpSize == 0);
   constexpr int invalidBinFactorization = 2;
 
   void checkCuda(cudaError_t status_, const char* operation_) {
@@ -126,6 +132,7 @@ namespace {
   struct WeightBuffers {
     std::unique_ptr<GradientBuffers> gradient;
     Backends::DeviceAdditiveResponse additive;
+    GenericToolbox::ParallelWorker additiveWorkers;
     DeviceBuffer<Backends::DeviceAdditiveEdge> additiveEdges;
     DeviceBuffer<Backends::DeviceIndex> additiveSourceOffsets, additiveDestinationOffsets, additiveDestinationEdges;
     DeviceBuffer<double> additiveCoefficients, additiveSums, additiveSquares, additiveAdjoints;
@@ -543,10 +550,18 @@ namespace {
       const Backends::DeviceIndex* offsets_, const Backends::DeviceIndex* indices_,
       const Backends::DeviceAdditiveEdge* edges_, const double* coefficients_,
       const double* sums_, const double* squares_, double* prediction_, double* predictionSquares_) {
-    const auto bin = Backends::DeviceIndex(blockIdx.x * blockDim.x + threadIdx.x);
-    if( bin < count_ ){
-      Backends::AdditiveSemantics::gatherDestination(bin, offsets_, indices_, edges_, coefficients_,
-                                                   sums_, squares_, prediction_, predictionSquares_);
+    const auto bin = blockIdx.x * additiveWarpsPerBlock + threadIdx.x / additiveWarpSize;
+    if( bin >= count_ ){ return; } // The entire warp takes this branch.
+    const auto lane = threadIdx.x % additiveWarpSize;
+    auto moments = Backends::AdditiveSemantics::gatherDestination(
+        bin, lane, additiveWarpSize, offsets_, indices_, edges_, coefficients_, sums_, squares_);
+    for( unsigned int offset = additiveWarpSize / 2; offset; offset /= 2 ){
+      moments.sum += __shfl_down_sync(0xffffffffu, moments.sum, offset);
+      moments.square += __shfl_down_sync(0xffffffffu, moments.square, offset);
+    }
+    if( lane == 0 ){
+      prediction_[bin] = sums_[bin] + moments.sum;
+      predictionSquares_[bin] = squares_[bin] + moments.square;
     }
   }
 
@@ -878,6 +893,7 @@ void Backends::CudaDeviceContext::build(const CudaWeightModel& model_, const Pro
     else{ b.binOffsets.upload(model_.binOffsets, stream); }
     b.additive.build(original_, int(histogramCount));
     if( not b.additive.empty() ){
+      b.additiveWorkers.setNThreads(std::max(1, GundamGlobals::getNbCpuThreads()));
       b.additiveSums.allocate(momentCount);
       b.additiveSquares.allocate(momentCount);
       b.additiveEdges.upload(b.additive.edges, stream);
@@ -995,7 +1011,7 @@ void Backends::CudaDeviceContext::propagateImpl(const PropagationInputs& inputs_
         or (directPrograms and b.updatePlan.dialCount < b.dialCount - b.externalDialCount));
     const auto candidates = sparse ? b.updatePlan.dialCount : b.dialCount - b.externalDialCount;
     const bool residualsValid = reuse and b.predictionFactored and not inputs_.forceBinningUpdate;
-    const bool additiveChanged = b.additive.updateCoefficients(parameters_);
+    const bool additiveChanged = b.additive.updateCoefficients(parameters_, &b.additiveWorkers);
     const bool rebuildPrediction = not reusePrediction_ or not reuse or updateState or (factorBins_ and not residualsValid)
         or inputs_.forceBinningUpdate or candidates != 0 or b.externalUpdatePlan.dialCount != 0;
     const bool updatePrediction = rebuildPrediction or additiveChanged;
@@ -1251,7 +1267,8 @@ void Backends::CudaDeviceContext::propagateImpl(const PropagationInputs& inputs_
       checkCuda(cudaGetLastError(), "bin factor application kernel launch");
     }
     if( updatePrediction and not b.additive.empty() ){
-      gatherAdditiveDestinations<<<(b.sums.size + blockSize - 1) / blockSize, blockSize, 0, stream>>>(
+      const auto blocks = (b.sums.size + additiveWarpsPerBlock - 1) / additiveWarpsPerBlock;
+      gatherAdditiveDestinations<<<blocks, blockSize, 0, stream>>>(
           Backends::DeviceIndex(b.sums.size), b.additiveDestinationOffsets.data, b.additiveDestinationEdges.data,
           b.additiveEdges.data, b.additiveCoefficients.data, b.additiveSums.data, b.additiveSquares.data,
           b.sums.data, b.sumSquares.data);

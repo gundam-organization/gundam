@@ -5,6 +5,7 @@
 #include "DialDependencyGroups.h"
 #include "LikelihoodModel.h"
 #include "ProducerGradientPublications.h"
+#include "GundamGlobals.h"
 
 #include <algorithm>
 #include <stdexcept>
@@ -203,6 +204,7 @@ void Backends::MpsEventPropagation::build(const PropagationView& model_, const L
   }
   _additive_.build(model_, int(predictionBins));
   if( not _additive_.empty() ){
+    _additiveWorkers_.setNThreads(std::max(1, GundamGlobals::getNbCpuThreads()));
     for( auto slot : {Buffer::AdditiveRawSums, Buffer::AdditiveRawSquares} ){
       allocate(slot, std::size_t(_packed_.histogramBins) * sizeof(ObservableScalar));
     }
@@ -378,7 +380,12 @@ void Backends::MpsEventPropagation::dispatch(id<MTLComputeCommandEncoder> encode
   NSUInteger width = (kernel_ == Kernel::LikelihoodFinish or kernel_ == Kernel::GradientReduce) ? GUNDAM_LIKELIHOOD_REDUCTION_WIDTH
       : std::min<NSUInteger>(256, pipeline.maxTotalThreadsPerThreadgroup);
   LogThrowIf(width > pipeline.maxTotalThreadsPerThreadgroup, "Metal likelihood reduction threadgroup is unsupported.");
-  [encoder_ dispatchThreads:MTLSizeMake(count_, 1, 1) threadsPerThreadgroup:MTLSizeMake(width, 1, 1)];
+  if( kernel_ == Kernel::AdditiveDestinations ){
+    // One SIMD group per destination, with lanes sharing its incoming edges.
+    [encoder_ dispatchThreadgroups:MTLSizeMake(count_, 1, 1)
+            threadsPerThreadgroup:MTLSizeMake(pipeline.threadExecutionWidth, 1, 1)];
+  }
+  else{ [encoder_ dispatchThreads:MTLSizeMake(count_, 1, 1) threadsPerThreadgroup:MTLSizeMake(width, 1, 1)]; }
   if( probeCommand != nil ){
     [encoder_ endEncoding];
     [probeCommand commit];
@@ -483,7 +490,7 @@ void Backends::MpsEventPropagation::propagateImpl(const PropagationInputs& input
   }
   const bool rebin = _cache_.needsUpdate(inputs_) or not _valid_;
   const bool rebuildResiduals = factor_ and not _residualHistogramsValid_;
-  const bool additiveChanged = _additive_.updateCoefficients(inputs_.parameters.values);
+  const bool additiveChanged = _additive_.updateCoefficients(inputs_.parameters.values, &_additiveWorkers_);
   if( additiveChanged ){
     auto* coefficients = static_cast<ObservableScalar*>(buffer(Buffer::AdditiveCoefficients).contents);
     std::copy(_additive_.coefficients.begin(), _additive_.coefficients.end(), coefficients);

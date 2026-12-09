@@ -2,6 +2,8 @@
 
 #include "DialBase.h"
 
+#include "GenericToolbox.Thread.h"
+
 #include <algorithm>
 #include <limits>
 #include <stdexcept>
@@ -44,7 +46,8 @@ void Backends::DeviceAdditiveResponse::build(const PropagationView& model_, int 
   _responses_.resize(_curveOffsets_.back());
 }
 
-bool Backends::DeviceAdditiveResponse::updateCoefficients(const std::vector<double>& parameters_) {
+bool Backends::DeviceAdditiveResponse::updateCoefficients(const std::vector<double>& parameters_,
+                                                         GenericToolbox::ParallelWorker* workers_) {
   if( empty() ){ return false; }
   const auto& indices = _model_->additiveResponseParameters;
   std::vector<bool> changed(indices.size());
@@ -59,25 +62,40 @@ bool Backends::DeviceAdditiveResponse::updateCoefficients(const std::vector<doub
   // curve will be recomputed even if the caller retries with the old inputs.
   _parameters_.clear();
 
-  DialInputBuffer input;
-  input.setInputValues({0.});
-  for( std::size_t i = 0; i < _model_->additiveResponseSources.size(); ++i ){
-    const auto& source = *_model_->additiveResponseSources[i].source;
-    if( std::none_of(source.parameterIndices.begin(), source.parameterIndices.end(),
-                     [&](int p_){ return changed[p_]; }) ){ continue; }
-    auto* responses = _responses_.data() + _curveOffsets_[i];
-    for( std::size_t j = 0; j < source.curves.size(); ++j ){
-      const auto& curve = source.curves[j];
-      if( not changed[curve.parameterIndex] ){ continue; }
-      input.getInputBuffer()[0] = values[curve.parameterIndex];
-      responses[j] = curve.dial->evalResponse(input);
+  const auto update = [&](std::size_t first_, std::size_t last_){
+    DialInputBuffer input;
+    input.setInputValues({0.});
+    AdditiveResponseMigration migration;
+    for( std::size_t i = first_; i < last_; ++i ){
+      const auto& source = *_model_->additiveResponseSources[i].source;
+      if( std::none_of(source.parameterIndices.begin(), source.parameterIndices.end(),
+                       [&](int p_){ return changed[p_]; }) ){ continue; }
+      auto* responses = _responses_.data() + _curveOffsets_[i];
+      for( std::size_t j = 0; j < source.curves.size(); ++j ){
+        const auto& curve = source.curves[j];
+        if( not changed[curve.parameterIndex] ){ continue; }
+        input.getInputBuffer()[0] = values[curve.parameterIndex];
+        responses[j] = curve.dial->evalResponse(input);
+      }
+      migration.evaluate(source, responses, indices.size());
+      auto* output = coefficients.data() + sourceOffsets[i];
+      for( std::size_t j = 0; j < source.destinations.size(); ++j ){
+        output[j] = migration.Y <= 0. ? 0. : migration.Y * migration.uByDestination[source.destinations[j]] / migration.sumU;
+      }
     }
-    _migration_.evaluate(source, responses, indices.size());
-    auto* values = coefficients.data() + sourceOffsets[i];
-    for( std::size_t j = 0; j < source.destinations.size(); ++j ){
-      values[j] = _migration_.Y <= 0. ? 0. : _migration_.Y * _migration_.uByDestination[source.destinations[j]] / _migration_.sumU;
-    }
+  };
+  if( workers_ != nullptr and workers_->getNbThreads() > 1 and _responses_.size() >= 32768 ){
+    workers_->runJob([&](int thread_){
+      // Split by curve count while keeping each source's coefficient writes together.
+      const auto bounds = GenericToolbox::ParallelWorker::getThreadBoundIndices(
+          thread_, workers_->getNbThreads(), _responses_.size());
+      const auto first = std::lower_bound(_curveOffsets_.begin(), _curveOffsets_.end(), bounds.beginIndex);
+      const auto last = thread_ + 1 == workers_->getNbThreads() ? _curveOffsets_.end() - 1
+          : std::lower_bound(first, _curveOffsets_.end(), bounds.endIndex);
+      update(first - _curveOffsets_.begin(), last - _curveOffsets_.begin());
+    });
   }
+  else{ update(0, _model_->additiveResponseSources.size()); }
   _parameters_ = std::move(values);
   return true;
 }

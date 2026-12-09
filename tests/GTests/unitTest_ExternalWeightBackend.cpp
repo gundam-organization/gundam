@@ -3,6 +3,9 @@
 #ifdef GUNDAM_TEST_MPS_AVAILABLE
 #include "MpsBackend.h"
 #endif
+#ifdef GUNDAM_TEST_CUDA_DEVICE
+#include "CudaBackend.h"
+#endif
 #include "AdditiveResponseSource.h"
 #include "ExternalWeightDialFactory.h"
 #include "ExternalWeightDispatcher.h"
@@ -203,7 +206,81 @@ TEST(ExternalWeightBackend, CpuAdditiveResponseRefreshesOnPublicationAndMigratio
   check(3., .5);
 }
 
+#if defined(GUNDAM_TEST_MPS_AVAILABLE) || defined(GUNDAM_TEST_CUDA_DEVICE)
+namespace {
+void checkAdditiveManySources(Backends::Backend& backend_) {
+  using namespace Backends;
+  const auto previousThreadCount = GundamGlobals::getNbCpuThreads();
+  GundamGlobals::setNumberOfThreads(3);
+  EngineView view;
+  auto& model = view.propagation;
+  model.totalBins = 2;
+  model.parameterCount = 2;
+  model.hasAdditiveResponse = true;
+  model.additiveResponseParameters = {0, 1};
+  auto curve = std::make_shared<Graph>();
+  curve->buildDial(std::vector<DialUtils::DialPoint>{{0., 0.}, {1., 1.}});
+  auto diagonal = std::make_shared<Graph>();
+  diagonal->buildDial(std::vector<DialUtils::DialPoint>{{0., 1.}, {1., 1.}});
+  for( int parameter = 0; parameter < 2; ++parameter ){
+    auto source = std::make_shared<AdditiveResponseSource>();
+    source->origin = 0;
+    source->destinations = {0, 1};
+    source->parameterIndices = {parameter};
+    source->curves = {{parameter, 0, diagonal}, {parameter, 1, curve}};
+    // Trigger parallel coefficient updates and give each destination many edges.
+    for( unsigned i = 0; i < 9001; ++i ){
+      const auto index = model.events.size();
+      EventView event;
+      event.resultIndex = index;
+      event.globalBinIndex = 0;
+      event.additiveResponseSource = int(index);
+      model.events.push_back(event);
+      model.eventWeights.push_back({1e-3 * (1 + i % 7), 0, 0});
+      model.additiveResponseSources.push_back({source, 0});
+    }
+  }
+  LikelihoodSampleView sample;
+  sample.dataSums = {40., 20.};
+  sample.portableOptions.kind = LikelihoodKind::Poisson;
+  view.likelihood.samples = {sample};
+  CpuBackend cpu;
+  cpu.build(view);
+  backend_.build(view);
+  GundamGlobals::setNumberOfThreads(previousThreadCount);
+
+  PropagationInputs inputs;
+  for( const auto& values : {std::vector<double>{.5, .25}, {.75, .25}, {.75, 0.}, {.5, .25}} ){
+    inputs.parameters.values = values;
+    const auto reference = cpu.requestPropagation(inputs);
+    const auto candidate = backend_.requestPropagation(inputs);
+    cpu.materialize(reference, OutputRequest::Histograms);
+    backend_.materialize(candidate, OutputRequest::Histograms);
+    for( int bin = 0; bin < model.totalBins; ++bin ){
+      EXPECT_NEAR(backend_.getHistogramSumsHostView(candidate)[bin], cpu.getHistogramSumsHostView(reference)[bin], 1e-10);
+      EXPECT_NEAR(backend_.getHistogramSumSquaresHostView(candidate)[bin],
+                  cpu.getHistogramSumSquaresHostView(reference)[bin], 1e-12);
+    }
+    EXPECT_NEAR(backend_.getLikelihood(candidate), cpu.getLikelihood(reference), 1e-10);
+  }
+}
+
+}
+#endif
+
+#ifdef GUNDAM_TEST_CUDA_DEVICE
+TEST(ExternalWeightBackend, CudaAdditiveManySourcesMatchCpu) {
+  Backends::CudaBackend backend;
+  checkAdditiveManySources(backend);
+}
+#endif
+
 #ifdef GUNDAM_TEST_MPS_AVAILABLE
+TEST(ExternalWeightBackend, MpsAdditiveManySourcesMatchCpu) {
+  Backends::MpsBackend backend;
+  checkAdditiveManySources(backend);
+}
+
 TEST(ExternalWeightBackend, Mps) {
   Backends::MpsBackend backend;
   if( backend.getCapabilities().deviceName == "Metal unavailable" ){ GTEST_SKIP() << "Metal unavailable"; }

@@ -324,6 +324,7 @@ if( WITH_GOOGLE_TEST )
         GTests/unitTest_CudaBackendPropagation.cpp
         GTests/unitTest_CudaBackendSurface.cpp
         GTests/unitTest_CudaBackendExternal.cpp
+        GTests/unitTest_ExternalWeightBackend.cpp
         GTests/unitTest_CudaBackendObservable.cpp
         GTests/unitTest_CudaBackendSmoothed.cpp)
     target_compile_definitions(gundamGTest_cudaBackend.exe PRIVATE GUNDAM_TEST_CUDA_DEVICE)
@@ -340,7 +341,7 @@ if( WITH_GOOGLE_TEST )
     set_tests_properties(Backends/cuda-compact-dial-model PROPERTIES LABELS "unit;unit-backends;cuda;host" TIMEOUT 120)
     add_test(NAME Backends/cuda-backend-propagation COMMAND gundamCudaTestRunner $<TARGET_FILE:gundamGTest_cudaBackend.exe> --gtest_filter=CudaBackendPropagation.*)
     add_test(NAME Backends/cuda-backend-surfaces COMMAND gundamCudaTestRunner $<TARGET_FILE:gundamGTest_cudaBackend.exe> --gtest_filter=CudaBackendSurface.*)
-    add_test(NAME Backends/cuda-backend-external COMMAND gundamCudaTestRunner $<TARGET_FILE:gundamGTest_cudaBackend.exe> --gtest_filter=CudaBackendExternal.*)
+    add_test(NAME Backends/cuda-backend-external COMMAND gundamCudaTestRunner $<TARGET_FILE:gundamGTest_cudaBackend.exe> --gtest_filter=CudaBackendExternal.*:ExternalWeightBackend.CudaAdditiveManySourcesMatchCpu)
     add_test(NAME Backends/cuda-backend-observables COMMAND gundamCudaTestRunner $<TARGET_FILE:gundamGTest_cudaBackend.exe> --gtest_filter=CudaBackendObservable.*)
     add_test(NAME Backends/cuda-backend-smoothed COMMAND gundamCudaTestRunner $<TARGET_FILE:gundamGTest_cudaBackend.exe> --gtest_filter=CudaBackendSmoothed.*)
     set_tests_properties(Backends/cuda-backend-gradient Backends/cuda-backend-programs Backends/cuda-backend-likelihood Backends/cuda-backend-skeleton Backends/cuda-backend-propagation Backends/cuda-backend-surfaces Backends/cuda-backend-external Backends/cuda-backend-observables Backends/cuda-backend-smoothed PROPERTIES LABELS "unit;unit-backends;cuda;device" TIMEOUT 120 SKIP_RETURN_CODE 77)

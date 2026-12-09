@@ -5,6 +5,8 @@
 #include "DevicePropagationTypes.h"
 #include "EngineView.h"
 
+namespace GenericToolbox { class ParallelWorker; }
+
 namespace Backends {
   // Source moments follow the ordinary and outside bins. The final histogram
   // is gathered by destination, while its pullback is gathered by source.
@@ -16,7 +18,7 @@ namespace Backends {
 
     void build(const PropagationView& model_, int sourceOffset_);
     [[nodiscard]] bool empty() const { return edges.empty(); }
-    bool updateCoefficients(const std::vector<double>& parameters_);
+    bool updateCoefficients(const std::vector<double>& parameters_, GenericToolbox::ParallelWorker* workers_ = nullptr);
     void validateGradient() const;
     void accumulateGradient(const std::vector<double>& adjoints_, std::vector<double>& gradient_);
 
