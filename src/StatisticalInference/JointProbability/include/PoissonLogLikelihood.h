@@ -18,6 +18,7 @@ namespace JointProbability{
 
   public:
     [[nodiscard]] std::string getType() const override { return "PoissonLogLikelihood"; }
+    [[nodiscard]] bool isIgnoringZeroPrediction() const { return _ignoreZeroPrediction_; }
     [[nodiscard]] double eval(double data_, double pred_, double err_, int bin_) const override {
       double predVal = pred_;
       double dataVal = data_;
@@ -25,6 +26,7 @@ namespace JointProbability{
       double llhValue{0};
 
 
+      if( predVal == 0. and _ignoreZeroPrediction_ ){ return 0.; }
       if(predVal <= 0){
         LogWarning << "Zero MC events in bin " << bin_ << ". predVal = " << predVal << ", dataVal = " << dataVal
                  << ". Setting llh = +inf for this bin." << std::endl;
@@ -53,6 +55,18 @@ namespace JointProbability{
 
       return llhValue;
     }
+
+  protected:
+    void configureImpl() override {
+      _config_.clearFields();
+      JointProbabilityBase::configureImpl();
+      _config_.defineFields({{"type"}, {"ignoreZeroPrediction"}});
+      _config_.checkConfiguration();
+      _ignoreZeroPrediction_ = _config_.fetchValue("ignoreZeroPrediction", false);
+    }
+
+  private:
+    bool _ignoreZeroPrediction_{false};
   };
 
 }
