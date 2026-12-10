@@ -153,6 +153,19 @@ PYBIND11_MODULE(GUNDAM, module) {
   .def("override", pybind11::overload_cast<const std::string&>(&ConfigUtils::ConfigBuilder::override))
   .def("override", pybind11::overload_cast<const std::vector<std::string>&>(&ConfigUtils::ConfigBuilder::override))
   .def("override", pybind11::overload_cast<const JsonType&>(&ConfigUtils::ConfigBuilder::override))
+  .def("setAnalyticGradientOverride", [](ConfigUtils::ConfigBuilder& builder_, bool enabled_){
+    auto& fitterConfig = builder_.getConfig()["fitterEngineConfig"];
+    if( fitterConfig.contains("mcmcConfig") ){
+      if( not fitterConfig.contains("minimizerConfig") ){
+        fitterConfig["mcmcConfig"]["useAnalyticGradient"] = enabled_;
+        return;
+      }
+      if( fitterConfig.at("minimizerConfig") == fitterConfig.at("mcmcConfig") ){
+        fitterConfig.erase("mcmcConfig");
+      }
+    }
+    fitterConfig["minimizerConfig"]["useAnalyticGradient"] = enabled_;
+  }, pybind11::arg("enabled"), "Override the fitter minimizer's use of the analytic gradient.")
   .def("toString", &ConfigUtils::ConfigBuilder::toString)
   .def("exportToJsonFile", &ConfigUtils::ConfigBuilder::exportToJsonFile)
   ;
