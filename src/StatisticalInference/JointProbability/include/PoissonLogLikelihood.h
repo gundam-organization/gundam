@@ -18,6 +18,7 @@ namespace JointProbability{
 
   public:
     [[nodiscard]] std::string getType() const override { return "PoissonLogLikelihood"; }
+    [[nodiscard]] bool isIgnoringZeroPrediction() const { return _ignoreZeroPrediction_; }
     [[nodiscard]] double getZeroDataTolerance() const { return _zeroDataTolerance_; }
     [[nodiscard]] bool hasAnalyticBinGradient() const override { return true; }
     [[nodiscard]] double evalPredictionGradient(double data_, double pred_, double err_, int bin_) const override {
@@ -44,7 +45,7 @@ namespace JointProbability{
       double llhValue{0};
 
 
-      if(predVal == 0. and dataVal == 0.){
+      if(predVal == 0. and (dataVal == 0. or _ignoreZeroPrediction_)){
         return 0.;
       }
       if(predVal <= 0){
@@ -80,7 +81,8 @@ namespace JointProbability{
     void configureImpl() override {
       _config_.clearFields();
       JointProbabilityBase::configureImpl();
-      _config_.defineFields({{"type"}, {"zeroDataTolerance"}});
+      _config_.defineFields({{"type"}, {"zeroDataTolerance"}, {"ignoreZeroPrediction"}});
+      _ignoreZeroPrediction_ = _config_.fetchValue("ignoreZeroPrediction", false);
       _zeroDataTolerance_ = _config_.fetchValue("zeroDataTolerance", 0.);
       _config_.checkConfiguration();
       LogThrowIf(not std::isfinite(_zeroDataTolerance_) or _zeroDataTolerance_ < 0.,
@@ -88,6 +90,7 @@ namespace JointProbability{
     }
 
   private:
+    bool _ignoreZeroPrediction_{false};
     double _zeroDataTolerance_{0.};
   };
 

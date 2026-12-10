@@ -42,6 +42,15 @@ This option is intended for analyses where the user-defined binning contains
 bins that are meant to stay empty, for example with square binning layouts
 that include unreachable phase-space regions.
 
+#### `PoissonLLH` options
+
+| Option | Type | Description | Default |
+|--------|------|-------------|---------|
+| `ignoreZeroPrediction` | bool | P-Theta compatibility. A bin with an exactly zero prediction at the current fit point contributes zero even if it has positive data. The bin can contribute again when its prediction becomes positive. | `false` |
+
+This option changes the Poisson deviance for positive data and exactly zero
+prediction from infinity to zero, creating a discontinuity at zero.
+
 ### `datasetManagerConfig`
 
 ```yaml
