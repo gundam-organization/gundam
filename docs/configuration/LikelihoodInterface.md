@@ -18,9 +18,14 @@ using `jointProbabilityConfig`.
 | datasetList | Json | Deprecated: use `datasetManagerConfig.datasetList` | |
 | jointProbabilityConfig              | Json | Configure the joint probability calculation | BarlowLLH |
 | plotGeneratorConfig                 | Json |                                             |           |
+| useBinnedAsimov                      | bool | Keep Asimov data as a snapshot of the model histogram, including errors and out-of-bin content. | false |
 | enableStatThrowInToys               | bool |                                             |           |
 | gaussStatThrowInToys                | bool |                                             |           |
 | enableEventMcThrow                  | bool |                                             |           |
+
+`useBinnedAsimov` skips the data event tree and requires data plots that use
+events to be disabled. It applies to Asimov data and keeps the event-based
+path for toys and independently loaded data.
 
 ### `jointProbabilityConfig`
 

@@ -660,6 +660,10 @@ std::vector<std::string> PlotGenerator::fetchListOfVarToPlot(bool isData_) const
 
   return varNameList;
 }
+bool PlotGenerator::requiresDataEvents() const{
+  return _isEnabled_ and std::any_of(_histDefList_.begin(), _histDefList_.end(),
+      [](const auto& definition_){ return not definition_.noData; });
+}
 std::vector<std::string> PlotGenerator::fetchListOfSplitVarNames() const {
   std::vector<std::string> varNameList;
 
@@ -811,16 +815,16 @@ void PlotGenerator::defineHistogramHolders() {
                 for( const auto& binContext : sample.getHistogram().getBinContextList() ){
                   std::string variableNameForBinning{sampleObsBinning};
 
-                  if( not GenericToolbox::doesElementIsInVector(sampleObsBinning, binContext.bin.getEdgesList(), [](const Bin::Edges& e){ return e.varName; }) ){
+                  if( not GenericToolbox::doesElementIsInVector(sampleObsBinning, binContext.getBin().getEdgesList(), [](const Bin::Edges& e){ return e.varName; }) ){
                     for( auto& sampleVar : histDef.sampleVariableIfNotAvailable ){
-                      if( GenericToolbox::doesElementIsInVector(sampleVar, binContext.bin.getEdgesList(), [](const Bin::Edges& e){ return e.varName; }) ){
+                      if( GenericToolbox::doesElementIsInVector(sampleVar, binContext.getBin().getEdgesList(), [](const Bin::Edges& e){ return e.varName; }) ){
                         variableNameForBinning = sampleVar;
                         break;
                       }
                     }
                   } // sampleObsBinning not in the sample binning
 
-                  const Bin::Edges* edges{binContext.bin.getVarEdgesPtr(variableNameForBinning)};
+                  const Bin::Edges* edges{binContext.getBin().getVarEdgesPtr(variableNameForBinning)};
                   if( edges == nullptr ){
                     LogWarning << "Can't use sample binning for var " << variableNameForBinning << " and sample " << sample.getName() << std::endl;
                     varNotAvailable = true;

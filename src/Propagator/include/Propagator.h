@@ -12,6 +12,7 @@
 #include "DialCollection.h"
 #include "EventDialCache.h"
 #include "EventVariableResponseCache.h"
+#include "AdditiveResponse.h"
 #include "SampleSet.h"
 
 #include "GenericToolbox.Time.h"
@@ -47,6 +48,9 @@ public:
   [[nodiscard]] auto getIThrow() const { return _iThrow_; }
   [[nodiscard]] auto isDebugPrintLoadedEvents() const { return _debugPrintLoadedEvents_; }
   [[nodiscard]] auto getDebugPrintLoadedEventsNbPerSample() const { return _debugPrintLoadedEventsNbPerSample_; }
+  [[nodiscard]] const BinningManager& getBinningManager() const{ return _binningManager_; }
+  [[nodiscard]] bool hasAdditiveResponse() const{ return _additiveResponse_.isEnabled(); }
+  [[nodiscard]] const AdditiveResponse& getAdditiveResponse() const{ return _additiveResponse_; }
   [[nodiscard]] auto& getSampleSet() const { return _sampleSet_; }
   [[nodiscard]] auto& getDialManager() const { return _dialManager_; }
   [[nodiscard]] auto& getEventDialCache() const { return _eventDialCache_; }
@@ -75,6 +79,7 @@ public:
   [[nodiscard]] bool isConfiguredWith(const JsonType& config_) const{
     return isInitialized() and _configuredConfig_ == config_;
   }
+  void disableAdditiveResponse();
   void buildDialCache();
   /// Reassign events in dynamic samples using their current stored variables.
   /// Rebuild bin event lists; the next propagation refills the histograms.
@@ -115,6 +120,7 @@ public:
   // public members
   GenericToolbox::Time::AveragedTimer<10> reweightTimer;
   GenericToolbox::Time::AveragedTimer<10> refillHistogramTimer;
+  GenericToolbox::Time::AveragedTimer<10> additiveResponseTimer;
 
 protected:
   void initializeThreads();
@@ -148,9 +154,11 @@ private:
   int _iThrow_{-1};
 
   // Sub-layers
+  BinningManager _binningManager_{};
   SampleSet _sampleSet_{};
   EventDialCache _eventDialCache_{};
   EventVariableResponseCache _eventVariableResponseCache_{};
+  AdditiveResponse _additiveResponse_;
   ParametersManager _parManager_{};
   DialManager _dialManager_{};
 

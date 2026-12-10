@@ -10,6 +10,7 @@
 #include "Event.h"
 #include "Histogram.h"
 #include "Parameter.h"
+#include "ParameterGradient.h"
 #include "ParameterSet.h"
 #include "ParametersManager.h"
 #include "Sample.h"
@@ -26,6 +27,7 @@
 #include "GenericToolbox.Fs.h"
 #include "GenericToolbox.Os.h"
 #include "GenericToolbox.Root.h"
+#include "GenericToolbox.Utils.h"
 
 #include "Logger.h"
 
@@ -94,6 +96,7 @@ void flushOutput(){
 
 
 PYBIND11_MODULE(GUNDAM, module) {
+  GenericToolbox::TablePrinter::setDefaultMaxLineWidth(0);
   module.doc() = "GUNDAM engine interface for python";
   module.attr("__version__") = GundamUtils::getVersionFullStr();
 
@@ -150,6 +153,19 @@ PYBIND11_MODULE(GUNDAM, module) {
   .def("override", pybind11::overload_cast<const std::string&>(&ConfigUtils::ConfigBuilder::override))
   .def("override", pybind11::overload_cast<const std::vector<std::string>&>(&ConfigUtils::ConfigBuilder::override))
   .def("override", pybind11::overload_cast<const JsonType&>(&ConfigUtils::ConfigBuilder::override))
+  .def("setAnalyticGradientOverride", [](ConfigUtils::ConfigBuilder& builder_, bool enabled_){
+    auto& fitterConfig = builder_.getConfig()["fitterEngineConfig"];
+    if( fitterConfig.contains("mcmcConfig") ){
+      if( not fitterConfig.contains("minimizerConfig") ){
+        fitterConfig["mcmcConfig"]["useAnalyticGradient"] = enabled_;
+        return;
+      }
+      if( fitterConfig.at("minimizerConfig") == fitterConfig.at("mcmcConfig") ){
+        fitterConfig.erase("mcmcConfig");
+      }
+    }
+    fitterConfig["minimizerConfig"]["useAnalyticGradient"] = enabled_;
+  }, pybind11::arg("enabled"), "Override the fitter minimizer's use of the analytic gradient.")
   .def("toString", &ConfigUtils::ConfigBuilder::toString)
   .def("exportToJsonFile", &ConfigUtils::ConfigBuilder::exportToJsonFile)
   ;
@@ -301,6 +317,7 @@ PYBIND11_MODULE(GUNDAM, module) {
   pybind11::class_<DialInterface>(module, "DialInterface")
   .def("evalResponse", &DialInterface::evalResponse)
   .def("getSourceKnotPositions", &DialInterface::getSourceKnotPositions)
+  .def("getDialBinRef", &DialInterface::getDialBinRef, pybind11::return_value_policy::reference_internal)
   .def("getInputBuffer", &DialInterface::getInputBuffer, pybind11::return_value_policy::reference_internal)
   .def("getSummary", &DialInterface::getSummary, pybind11::arg("shallow") = true);
 
@@ -350,6 +367,7 @@ PYBIND11_MODULE(GUNDAM, module) {
   .def("getStdDevValue", &Parameter::getStdDevValue)
   .def("getThrowValue", &Parameter::getThrowValue)
   .def("getParameterValue", &Parameter::getParameterValue)
+  .def("isPenaltyDisabled", &Parameter::isPenaltyDisabled)
   .def("getSummary", &Parameter::getSummary)
   .def("setParameterValue", &Parameter::setParameterValue, pybind11::arg("parameterValue"), pybind11::arg("force") = false)
   .def("setIsFixed", &Parameter::setIsFixed)
@@ -415,8 +433,7 @@ PYBIND11_MODULE(GUNDAM, module) {
   .def("getIndex", &Bin::getIndex)
   .def("getFormulaStr", &Bin::getFormulaStr)
   .def("getTreeFormulaStr", &Bin::getTreeFormulaStr)
-  .def("getEdgesList", pybind11::overload_cast<>(&Bin::getEdgesList),
-       pybind11::return_value_policy::reference_internal)
+  .def("getEdgesList", [](const Bin& bin_){ return bin_.getEdgesList(); })
   .def("buildVariableNameList", &Bin::buildVariableNameList)
   .def("getVolume", &Bin::getVolume)
   .def("isVariableSet", &Bin::isVariableSet)
@@ -442,9 +459,9 @@ PYBIND11_MODULE(GUNDAM, module) {
   pybind11::bind_vector<std::vector<Histogram::BinContent>>(module, "HistogramBinContentList");
 
   pybind11::class_<Histogram::BinContext>(module, "HistogramBinContext")
-  .def_property_readonly("bin", [](Histogram::BinContext& this_) -> Bin& { return this_.bin; },
+  .def_property_readonly("bin", &Histogram::BinContext::getBin,
                          pybind11::return_value_policy::reference_internal)
-  .def("getBin", [](Histogram::BinContext& this_) -> Bin& { return this_.bin; },
+  .def("getBin", &Histogram::BinContext::getBin,
        pybind11::return_value_policy::reference_internal)
   ;
 
@@ -452,6 +469,7 @@ PYBIND11_MODULE(GUNDAM, module) {
 
   pybind11::class_<Histogram>(module, "Histogram")
   .def("getNbBins", &Histogram::getNbBins)
+  .def("getBinningId", &Histogram::getBinningId)
   .def("isBinningResponseEnabled", &Histogram::isBinningResponseEnabled)
   .def("evaluateBinningResponse", &Histogram::evaluateBinningResponse)
   .def("evaluateEventBinningResponse", &Histogram::evaluateEventBinningResponse)
@@ -504,8 +522,9 @@ PYBIND11_MODULE(GUNDAM, module) {
     timings["dialUpdateSeconds"] = this_.getDialManager().getUpdateTimer().eval().count();
     timings["reweightSeconds"] = this_.reweightTimer.eval().count();
     timings["histogramFillSeconds"] = this_.refillHistogramTimer.eval().count();
+    timings["additiveResponseSeconds"] = this_.additiveResponseTimer.eval().count();
     return timings;
-  }, "Return original CPU stage times in seconds, averaged over the last ten propagations.")
+  }, "Return CPU stage times in seconds, averaged over the last ten propagations.")
   .def("throwToyParameters", &Propagator::throwToyParameters, pybind11::call_guard<pybind11::gil_scoped_release>())
   .def("throwStatErrors", &Propagator::throwStatErrors, pybind11::call_guard<pybind11::gil_scoped_release>())
   .def("updateEventSampleBinning", &Propagator::updateEventSampleBinning,
@@ -520,6 +539,12 @@ PYBIND11_MODULE(GUNDAM, module) {
 
   pybind11::class_<DatasetDefinition>(module, "DatasetDefinition")
   .def("initialize", pybind11::overload_cast<>(&DatasetDefinition::initialize), pybind11::return_value_policy::reference)
+  ;
+
+  pybind11::class_<ParameterGradient>(module, "ParameterGradient")
+  .def(pybind11::init())
+  .def("getValue", &ParameterGradient::getValue, pybind11::arg("parameter"))
+  .def("resetValue", &ParameterGradient::resetValue, pybind11::arg("parameter"))
   ;
 
   auto likelihoodInterfaceClass = pybind11::class_<LikelihoodInterface>(module, "LikelihoodInterface");
@@ -581,6 +606,8 @@ PYBIND11_MODULE(GUNDAM, module) {
   .def("getLastPenaltyLikelihood", &LikelihoodInterface::getLastPenaltyLikelihood, pybind11::call_guard<pybind11::gil_scoped_release>())
   .def("getExternalConstraints", &LikelihoodInterface::getExternalConstraints, pybind11::return_value_policy::reference_internal)
   .def("getLastStatLikelihood", &LikelihoodInterface::getLastStatLikelihood, pybind11::call_guard<pybind11::gil_scoped_release>())
+  .def("evalGradient", pybind11::overload_cast<ParameterGradient&>(&LikelihoodInterface::propagateAndEvalGradient),
+       pybind11::arg("gradient"))
   .def("propagateAndEvalLikelihood", &LikelihoodInterface::propagateAndEvalLikelihood, pybind11::call_guard<pybind11::gil_scoped_release>())
   .def("setForceAsimovData", &LikelihoodInterface::setForceAsimovData, pybind11::call_guard<pybind11::gil_scoped_release>())
   .def("setCurrentParameterValuesAsPrior", &LikelihoodInterface::setCurrentParameterValuesAsPrior, pybind11::call_guard<pybind11::gil_scoped_release>())
@@ -630,15 +657,29 @@ PYBIND11_MODULE(GUNDAM, module) {
     }
     return this_.evalFit(parArray_.data());
   }, pybind11::arg("parArray"))
+  .def("evalFitGradientAt", [](MinimizerBase& this_, const std::vector<double>& parameters_){
+    if( parameters_.size() != this_.getMinimizerFitParameterPtr().size() ){
+      throw pybind11::value_error("Gradient point dimension does not match the fit parameter count.");
+    }
+    std::vector<double> gradient(parameters_.size());
+    this_.evalFitGradientAt(parameters_.data(), gradient.data());
+    return gradient;
+  }, pybind11::arg("parameters"))
+  .def("evalFitGradient", &MinimizerBase::evalFitGradient)
+  .def("getGradient", &MinimizerBase::getGradient, pybind11::return_value_policy::reference_internal)
   .def("getMinimizerFitParameterList", pybind11::overload_cast<>(&MinimizerBase::getMinimizerFitParameterPtr),
        pybind11::return_value_policy::reference_internal)
   ;
 
   pybind11::class_<RootMinimizer, MinimizerBase>(module, "RootMinimizer")
-  .def("getFunctionPrecision", &RootMinimizer::getFunctionPrecision)
   .def("getNbFunctionCalls", &RootMinimizer::getNbFunctionCalls)
   .def("getEdm", &RootMinimizer::getEdm)
   .def("updateFitParameterSettings", &RootMinimizer::updateFitParameterSettings)
+  .def("getFunctionPrecision", &RootMinimizer::getFunctionPrecision)
+  .def("isUsingAnalyticGradient", &RootMinimizer::isUsingAnalyticGradient)
+  .def("getNbFunctionCalls", &RootMinimizer::getNbFunctionCalls)
+  .def("getEdm", &RootMinimizer::getEdm)
+  .def("getNbGradientCalls", &RootMinimizer::getNbGradientCalls)
   .def("hasConverged", &RootMinimizer::hasConverged)
   .def("isMinimizeDone", &RootMinimizer::isMinimizeDone)
   .def("throwPostfitParameters", &RootMinimizer::throwPostfitParameters)
