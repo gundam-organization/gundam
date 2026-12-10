@@ -11,6 +11,7 @@ namespace Backends {
   class Backend;
 
   [[nodiscard]] std::vector<std::string> getCompiledBackendNames();
+  [[nodiscard]] bool isBackendAvailable(const std::string& type_);
 
   std::unique_ptr<Backend> makeBackend(const BackendManager& config_);
   std::unique_ptr<Backend> makeBackend(const std::string& type_);

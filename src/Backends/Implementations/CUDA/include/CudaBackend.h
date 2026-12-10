@@ -36,6 +36,7 @@ ENUM_FIELD( sparseGroups )
     ~CudaBackend() override;
 
     [[nodiscard]] static bool isCompiled();
+    [[nodiscard]] static bool isAvailable();
     [[nodiscard]] std::string getName() const override;
     [[nodiscard]] BackendCapabilities getCapabilities() const override;
     [[nodiscard]] WorkerBufferFactory getWorkerBufferFactory() const override;

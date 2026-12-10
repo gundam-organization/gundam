@@ -26,6 +26,8 @@ ENUM_FIELD( recomputeResponses )
   public:
     MpsBackend();
     ~MpsBackend() override;
+
+    [[nodiscard]] static bool isAvailable();
     [[nodiscard]] WorkerBufferFactory getWorkerBufferFactory() const override;
 
     [[nodiscard]] std::string getName() const override;

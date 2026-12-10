@@ -11,6 +11,13 @@
 Backends::MpsBackend::MpsBackend() : _impl_(std::make_unique<MpsBackendImpl>()) {}
 Backends::MpsBackend::~MpsBackend() = default;
 
+bool Backends::MpsBackend::isAvailable() {
+  auto device = MTLCreateSystemDefaultDevice();
+  const bool available = device != nil;
+  [device release];
+  return available;
+}
+
 WorkerBufferFactory Backends::MpsBackend::getWorkerBufferFactory() const {
   if( not _impl_->isAvailable or (not _impl_->useEventPropagation and not _impl_->isWeightModelSupported) ){ return {}; }
   return [](std::size_t count_){ return Backends::makeMpsWorkerBuffer(count_); };

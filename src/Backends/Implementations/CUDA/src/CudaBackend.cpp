@@ -9,6 +9,8 @@
 #ifdef GUNDAM_USING_CUDA
 #include "CudaDeviceContext.h"
 #include "CudaWorkerBuffer.h"
+
+#include <cuda_runtime_api.h>
 #endif
 
 #include <algorithm>
@@ -54,6 +56,15 @@ Backends::CudaBackend::~CudaBackend() = default;
 bool Backends::CudaBackend::isCompiled() {
 #ifdef GUNDAM_USING_CUDA
   return true;
+#else
+  return false;
+#endif
+}
+
+bool Backends::CudaBackend::isAvailable() {
+#ifdef GUNDAM_USING_CUDA
+  int deviceCount = 0;
+  return cudaGetDeviceCount(&deviceCount) == cudaSuccess and deviceCount > 0;
 #else
   return false;
 #endif

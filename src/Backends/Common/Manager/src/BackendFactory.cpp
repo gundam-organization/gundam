@@ -22,6 +22,17 @@ std::vector<std::string> Backends::getCompiledBackendNames() {
   return names;
 }
 
+bool Backends::isBackendAvailable(const std::string& type_) {
+  if( type_ == "CPU" or type_ == "cpu" ){ return true; }
+#ifdef GUNDAM_USING_CUDA
+  if( type_ == "CUDA" or type_ == "cuda" ){ return CudaBackend::isAvailable(); }
+#endif
+#ifdef __APPLE__
+  if( type_ == "MPS" or type_ == "mps" ){ return MpsBackend::isAvailable(); }
+#endif
+  return false;
+}
+
 std::unique_ptr<Backends::Backend> Backends::makeBackend(const BackendManager& config_) {
   return makeBackend(config_.getType());
 }
