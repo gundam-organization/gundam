@@ -45,7 +45,7 @@ namespace Backends {
         bin.nominalVariance = o.useNominalVariance ? likelihoodScalar<Scalar>(sample.nominalVariances[i]) : Scalar(0);
         bin.options = {o.kind, o.usePoissonLikelihood, o.useNominalVariance, o.throwIfInfLlh,
                        likelihoodScalar<Scalar>(o.fractionalErrorLimit, true), likelihoodScalar<Scalar>(o.expectedValueMinimum),
-                       o.lsqPoissonianApproximation, likelihoodScalar<Scalar>(o.zeroDataTolerance, true)};
+                       o.lsqPoissonianApproximation, likelihoodScalar<Scalar>(o.zeroDataTolerance, true), o.ignoreZeroPrediction};
         bins.push_back(bin);
       }
     }

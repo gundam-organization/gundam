@@ -109,7 +109,9 @@ namespace JointProbability{
     JointProbabilitySnapshot out;
     if( typeid(probability_) == typeid(PoissonLogLikelihood) ){
       out.kind = JointProbabilitySnapshot::Kind::Poisson;
-      out.zeroDataTolerance = static_cast<const PoissonLogLikelihood&>(probability_).getZeroDataTolerance();
+      const auto& poisson = static_cast<const PoissonLogLikelihood&>(probability_);
+      out.zeroDataTolerance = poisson.getZeroDataTolerance();
+      out.ignoreZeroPrediction = poisson.isIgnoringZeroPrediction();
     }
     else if( typeid(probability_) == typeid(LeastSquares) ){
       out.kind = JointProbabilitySnapshot::Kind::LeastSquares;

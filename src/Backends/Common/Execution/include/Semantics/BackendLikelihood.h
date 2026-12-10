@@ -218,7 +218,7 @@ namespace Backends::LikelihoodSemantics {
     }
     if( options_.kind == LikelihoodKind::Poisson ){
       const bool zeroData = data_ <= options_.zeroDataTolerance;
-      if( pred_ == S(0) && zeroData ){ return S(0); }
+      if( pred_ == S(0) && (zeroData || options_.ignoreZeroPrediction) ){ return S(0); }
       if( pred_ <= S(0) ){ return Math::infinity(); }
       if( zeroData ){ return S(2) * pred_; }
       const S residual = (pred_ - data_) / data_;

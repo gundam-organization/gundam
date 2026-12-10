@@ -722,6 +722,7 @@ namespace {
       options.fractionalErrorLimit = snapshot.fractionalErrorLimit;
       options.expectedValueMinimum = snapshot.expectedValueMinimum;
       options.zeroDataTolerance = snapshot.zeroDataTolerance;
+      options.ignoreZeroPrediction = snapshot.ignoreZeroPrediction;
       sampleRef.nominalVariances = snapshot.nominalVariances;
       sampleRef.evalBin = [jointProbability, samplePair](double data_, double pred_, double err_, int bin_){
         return jointProbability->evalWithPrediction(samplePair, data_, pred_, err_, bin_);

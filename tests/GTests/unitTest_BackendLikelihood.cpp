@@ -44,6 +44,7 @@ namespace {
     out.fractionalErrorLimit = snapshot.fractionalErrorLimit;
     out.expectedValueMinimum = snapshot.expectedValueMinimum;
     out.zeroDataTolerance = snapshot.zeroDataTolerance;
+    out.ignoreZeroPrediction = snapshot.ignoreZeroPrediction;
     return out;
   }
   void same(double actual_, double expected_) {
@@ -78,6 +79,18 @@ TEST(BackendLikelihood, PoissonMatchesUntouchedReferenceIncludingEmptyAndNegativ
       }
     }
   }
+}
+
+TEST(BackendLikelihood, PoissonCanIgnoreExactlyZeroCurrentPrediction) {
+  auto ref = reference("PoissonLLH", {{"ignoreZeroPrediction", true}});
+  const auto config = options(*ref);
+  for( const auto& [data, pred, expected] : std::array<std::array<double, 3>, 4>{{
+      {1., 0., 0.}, {0., 0., 0.}, {0., 2., 4.}, {1., -1., Math::infinity()}}} ){
+    EXPECT_EQ(ref->eval(data, pred, 0., 0), expected);
+    EXPECT_EQ(LikelihoodSemantics::evaluate<Math>(data, pred, 0., config), expected);
+  }
+  EXPECT_GT(LikelihoodSemantics::evaluate<Math>(1., 1e-8, 0., config), 0.);
+  EXPECT_EQ(LikelihoodSemantics::evaluateGradient<Math>(1., 0., 0., config).predictionGradient, 0.);
 }
 
 TEST(BackendLikelihood, Barlow2022MatchesReferenceAcrossOptionsAndNearMinimum) {
@@ -229,6 +242,40 @@ TEST(BackendLikelihood, CpuUsesPortableEvaluatorWithoutCallback) {
   inputs.parameters.values = {1.};
   EXPECT_EQ(cpu.getLikelihood(cpu.requestPropagation(inputs)), 0.);
 }
+
+namespace {
+  void checkZeroPredictionAtCurrentPoint(Backend& backend_) {
+    auto view = likelihoodView(LikelihoodKind::Poisson);
+    for( auto& sample : view.likelihood.samples ){ sample.portableOptions.ignoreZeroPrediction = true; }
+    backend_.build(view);
+    PropagationInputs inputs;
+    for( double norm : {0.5, 0., 0.5} ){
+      inputs.parameters.values = {norm};
+      const double value = backend_.getLikelihood(backend_.requestPropagation(inputs));
+      if( norm == 0. ){ EXPECT_EQ(value, 0.); }
+      else{ EXPECT_TRUE(std::isfinite(value)); EXPECT_GT(value, 0.); }
+    }
+  }
+}
+
+TEST(BackendLikelihood, CpuIgnoresZeroPredictionAtCurrentPoint) {
+  CpuBackend backend;
+  checkZeroPredictionAtCurrentPoint(backend);
+}
+
+#ifdef GUNDAM_TEST_MPS_AVAILABLE
+TEST(BackendLikelihood, MetalIgnoresZeroPredictionAtCurrentPoint) {
+  MpsBackend backend;
+  checkZeroPredictionAtCurrentPoint(backend);
+}
+#endif
+
+#ifdef GUNDAM_TEST_CUDA_DEVICE
+TEST(BackendLikelihood, CudaIgnoresZeroPredictionAtCurrentPoint) {
+  CudaBackend backend;
+  checkZeroPredictionAtCurrentPoint(backend);
+}
+#endif
 
 namespace {
   void checkDataHistogramUpdates(Backends::Backend& backend_, double tolerance_, bool releaseHostDials_ = false) {
