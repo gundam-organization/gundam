@@ -12,6 +12,7 @@
 #include "DialCollection.h"
 #include "EventDialCache.h"
 #include "EventVariableResponseCache.h"
+#include "AdditiveResponse.h"
 #include "SampleSet.h"
 
 #include "GenericToolbox.Time.h"
@@ -20,6 +21,7 @@
 #include <vector>
 #include <map>
 #include <future>
+#include <memory>
 #include <string>
 #include <utility>
 
@@ -48,9 +50,12 @@ public:
   [[nodiscard]] auto isDebugPrintLoadedEvents() const { return _debugPrintLoadedEvents_; }
   [[nodiscard]] auto getDebugPrintLoadedEventsNbPerSample() const { return _debugPrintLoadedEventsNbPerSample_; }
   [[nodiscard]] const BinningManager& getBinningManager() const{ return _binningManager_; }
+  [[nodiscard]] bool hasAdditiveResponse() const{ return _additiveResponse_.isEnabled(); }
+  [[nodiscard]] const AdditiveResponse& getAdditiveResponse() const{ return _additiveResponse_; }
   [[nodiscard]] auto& getSampleSet() const { return _sampleSet_; }
   [[nodiscard]] auto& getDialManager() const { return _dialManager_; }
   [[nodiscard]] auto& getEventDialCache() const { return _eventDialCache_; }
+  [[nodiscard]] const EventVariableResponseCache& getEventVariableResponseCache() const { return _eventVariableResponseCache_; }
   [[nodiscard]] auto& getParametersManager() const { return _parManager_; }
   [[nodiscard]] auto& getDialCollectionList() const{ return _dialManager_.getDialCollectionList(); }
   [[nodiscard]] auto& getParameterInjectorMc() const { return _parameterInjectorMc_; }
@@ -76,6 +81,7 @@ public:
   [[nodiscard]] bool isConfiguredWith(const JsonType& config_) const{
     return isInitialized() and _configuredConfig_ == config_;
   }
+  void disableAdditiveResponse();
   void buildDialCache();
   /// Reassign events in dynamic samples using their current stored variables.
   /// Rebuild bin event lists; the next propagation refills the histograms.
@@ -95,6 +101,10 @@ public:
   /// may cause a wait.  The future will be valid if the calculation was
   /// successfully started, true if the calculation has completed correctly,
   /// and false if the calculation started correctly, but failed.
+  /// Backends which own observable propagation pass false to retain the
+  /// prepared parameter/dial inputs without running host variable/bin updates.
+  void preparePropagation(bool updateEventVariables_ = true);
+  void invalidateVariableResponses(){ _eventVariableResponseCache_.invalidateState(); }
   std::future<bool> applyParameters();
 
   /// With updateDials=true, also update variable responses and dynamic binning.
@@ -116,6 +126,7 @@ public:
   // public members
   GenericToolbox::Time::AveragedTimer<10> reweightTimer;
   GenericToolbox::Time::AveragedTimer<10> refillHistogramTimer;
+  GenericToolbox::Time::AveragedTimer<10> additiveResponseTimer;
 
 protected:
   void initializeThreads();
@@ -153,6 +164,7 @@ private:
   SampleSet _sampleSet_{};
   EventDialCache _eventDialCache_{};
   EventVariableResponseCache _eventVariableResponseCache_{};
+  AdditiveResponse _additiveResponse_;
   ParametersManager _parManager_{};
   DialManager _dialManager_{};
 

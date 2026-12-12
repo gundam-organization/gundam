@@ -10,6 +10,7 @@
 
 #include "ConfigUtils.h"
 
+#include <set>
 #include <vector>
 
 #include "GenericToolbox.Time.h"
@@ -31,6 +32,8 @@ public:
     }
   }
 
+  void setExternallyPropagatedParameters(const std::set<std::pair<int, int>>& indices_){ _externallyPropagatedParameters_ = indices_; }
+
   // const getters
   [[nodiscard]] auto& getDialCollectionList() const{ return _dialCollectionList_; }
 
@@ -47,6 +50,7 @@ public:
   auto& getUpdateTimer() const {return _updateTimer_;}
 
 private:
+  std::set<std::pair<int, int>> _externallyPropagatedParameters_;
   ParametersManager* _parametersManagerPtr_{nullptr};
   std::vector<DialCollection> _dialCollectionList_;
   GenericToolbox::Time::AveragedTimer<10> _updateTimer_;

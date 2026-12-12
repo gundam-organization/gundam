@@ -9,15 +9,7 @@
 
 // misc
 size_t Event::getSize() const{
-  size_t staticSize = sizeof(Event);
-
-  size_t dynamicSize = sizeof(VariableHolder) * _variables_.getVarList().capacity();
-
-  for( auto& var : _variables_.getVarList() ){
-    dynamicSize += var.get().getStoredSize();
-  }
-
-  return staticSize + dynamicSize;
+  return sizeof(Event) + _variables_.getStorageSize();
 }
 std::string Event::getSummary(bool printVars_) const {
   std::stringstream ss;

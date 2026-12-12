@@ -660,6 +660,10 @@ std::vector<std::string> PlotGenerator::fetchListOfVarToPlot(bool isData_) const
 
   return varNameList;
 }
+bool PlotGenerator::requiresDataEvents() const{
+  return _isEnabled_ and std::any_of(_histDefList_.begin(), _histDefList_.end(),
+      [](const auto& definition_){ return not definition_.noData; });
+}
 std::vector<std::string> PlotGenerator::fetchListOfSplitVarNames() const {
   std::vector<std::string> varNameList;
 
@@ -741,7 +745,7 @@ void PlotGenerator::defineHistogramHolders() {
       for( auto& event : samplePtr->getEventList() ){
         for( auto& entry : splitVarsDictionary.entryList ){
           if( entry.name.empty() ){ continue; }
-          auto splitValue = int( event.getVariables().getVarList()[event.getVariables().findVarIndex( entry.name )].getVarAsDouble() );
+          auto splitValue = int( event.getVariables().getDouble(event.getVariables().findVarIndex(entry.name)) );
           GenericToolbox::addIfNotInVector(splitValue, entry.fetchSample( samplePtr ).splitValueList);
         } // splitVarList
       } // Event
@@ -982,13 +986,13 @@ void PlotGenerator::buildEventBinCache( const std::vector<HistHolder *> &histPtr
         for( const auto& event : *eventListPtr ){
           int splitValue;
           if( not histPtr->splitVarName.empty() ){
-            splitValue = event.getVariables().fetchVariable(histPtr->splitVarName).get().getValue<int>();
+            splitValue = event.getVariables().getValue(event.getVariables().findVarIndex(histPtr->splitVarName)).getValue<int>();
           }
 
           if( histPtr->splitVarName.empty() or splitValue == histPtr->splitVarValue){
 
             if( histPtr->varToPlot == "Raw" ){ iBin = event.getIndices().bin + 1; }
-            else                             { iBin = histPtr->histPtr->FindBin(event.getVariables().fetchVariable(histPtr->varToPlot).getVarAsDouble()); }
+            else                             { iBin = histPtr->histPtr->FindBin(event.getVariables().getDouble(event.getVariables().findVarIndex(histPtr->varToPlot))); }
 
             if( iBin > 0 and iBin <= histPtr->histPtr->GetNbinsX() ){
               // so it's a valid bin!
