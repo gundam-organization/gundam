@@ -127,6 +127,11 @@ PYBIND11_MODULE(GUNDAM, module) {
     Cache::Manager::SetIsEnabled(false);
 #endif
   }, "Disable the legacy accelerator cache before initializing the fitter.");
+  module.def("enableLegacyCacheManager", []{
+#ifdef GUNDAM_USING_CACHE_MANAGER
+    Cache::Manager::SetIsEnabled(true);
+#endif
+  }, "Enable the legacy accelerator cache (on the GPU when built with CUDA) before initializing the fitter.");
   module.def("setLightOutputMode", &GundamGlobals::setLightOutputMode, "Reduce the amount of outputs in the root files");
   module.def("setIsDebug", &GundamGlobals::setIsDebug, "Enables debug printouts");
   module.def("setRuntimeWorkingDirectory", &setRuntimeWorkingDirectory,
@@ -401,6 +406,8 @@ PYBIND11_MODULE(GUNDAM, module) {
   .def("getStdDevValue", &Parameter::getStdDevValue)
   .def("getThrowValue", &Parameter::getThrowValue)
   .def("getParameterValue", &Parameter::getParameterValue)
+  .def("getParameterLimits", [](const Parameter& this_){ return std::make_pair(this_.getParameterLimits().min, this_.getParameterLimits().max); })
+  .def("getPhysicalLimits", [](const Parameter& this_){ return std::make_pair(this_.getPhysicalLimits().min, this_.getPhysicalLimits().max); })
   .def("getSummary", &Parameter::getSummary)
   .def("setParameterValue", &Parameter::setParameterValue, pybind11::arg("parameterValue"), pybind11::arg("force") = false)
   .def("setIsFixed", &Parameter::setIsFixed)
@@ -444,7 +451,7 @@ PYBIND11_MODULE(GUNDAM, module) {
   .def("throwParameters", &ParametersManager::throwParameters)
   .def("exportParameterInjectorConfig", &ParametersManager::exportParameterInjectorConfig)
   .def("injectParameterValues", &ParametersManager::injectParameterValues)
-  .def("injectParameterValues", [](ParametersManager& self, const std::string& jsonString){ self.injectParameterValues(JsonType(jsonString)); })
+  .def("injectParameterValues", [](ParametersManager& self, const std::string& jsonString){ self.injectParameterValues(JsonType::parse(jsonString)); })
   .def("getParameterSetsList", pybind11::overload_cast<>(&ParametersManager::getParameterSetsList), pybind11::return_value_policy::reference_internal)
   ;
 

@@ -30,6 +30,7 @@ namespace {
       int strategy;
       ROOT::Math::Minimizer* minimizer;
       std::vector<ROOT::Fit::ParameterSettings> variables;
+      double firstValue;
     };
     std::vector<Stage> stages;
     bool failSimplex{false};
@@ -40,7 +41,7 @@ namespace {
       const auto& minimizer = getMinimizer();
       if( getMonitor().isEnabled and (stages.empty() or stages.back().minimizer != minimizer.get()) ){
         Stage stage{minimizer->Options().MinimizerAlgorithm(), minimizer->Precision(),
-                    minimizer->Tolerance(), minimizer->Strategy(), minimizer.get(), {}};
+                    minimizer->Tolerance(), minimizer->Strategy(), minimizer.get(), {}, values_[0]};
         stage.variables.resize(minimizer->NDim());
         for( unsigned int i = 0; i < minimizer->NDim(); ++i ){
           minimizer->GetVariableSettings(i, stage.variables[i]);
@@ -140,7 +141,9 @@ TEST_F(RootMinimizerSimplex, UsesSeparateAlgorithmsWithIdenticalPrecisionAndPres
     minimizer.initialize();
     auto* original = minimizer.getMinimizer().get();
     original->SetPrecision(precision);
-    ASSERT_TRUE(original->SetVariableValue(0, -1.5));
+    auto& scale = *minimizer.getMinimizerFitParameterPtr().front();
+    const double startValue = -1.5;
+    scale.setParameterValue(ParameterSet::toRealParValue(startValue, scale), true);
     ASSERT_TRUE(original->FixVariable(2));
     ASSERT_TRUE(original->SetVariableLowerLimit(1, -2.));
     ASSERT_TRUE(original->SetVariableUpperLimit(3, 2.));
@@ -149,6 +152,7 @@ TEST_F(RootMinimizerSimplex, UsesSeparateAlgorithmsWithIdenticalPrecisionAndPres
     minimizer.minimize();
     ASSERT_EQ(minimizer.stages.size(), 2);
     EXPECT_EQ(minimizer.stages[0].algorithm, "Simplex");
+    EXPECT_NEAR(minimizer.stages[0].firstValue, startValue, 1e-12);
     EXPECT_EQ(minimizer.stages[1].algorithm, "Migrad");
     EXPECT_NE(minimizer.stages[0].minimizer, original);
     EXPECT_EQ(minimizer.stages[1].minimizer, original);
