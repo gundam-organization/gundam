@@ -25,6 +25,7 @@ void LikelihoodInterface::configureImpl(){
     {"jointProbabilityConfig"},
     {"plotGeneratorConfig"},
     {"eventTreeWriter"},
+    {"useBinnedAsimov"},
     {FieldFlag::RELOCATED, "enableStatThrowInToys", "propagatorConfig/enableStatThrowInToys"},
     {FieldFlag::RELOCATED, "gaussStatThrowInToys", "propagatorConfig/gaussStatThrowInToys"},
     {FieldFlag::RELOCATED, "enableEventMcThrow", "propagatorConfig/enableEventMcThrow"},
@@ -86,6 +87,7 @@ void LikelihoodInterface::configureImpl(){
 
   // reading local parameters
   _config_.fillValue(_applyInfinitePenaltyOnOutOfBoundPar_, "applyInfinitePenaltyOnOutOfBoundPar");
+  _useBinnedAsimov_ = _config_.fetchValue("useBinnedAsimov", false);
 
 }
 void LikelihoodInterface::initializeImpl() {
@@ -95,6 +97,7 @@ void LikelihoodInterface::initializeImpl() {
   _datasetManager_.initialize();
 
   _dataPropagator_ = _modelPropagator_; // avoid tons of printouts
+  _dataPropagator_.disableAdditiveResponse();
 
   _modelPropagator_.initialize();
   _dataPropagator_.initialize();
@@ -272,7 +275,7 @@ void LikelihoodInterface::writeEvents(const GenericToolbox::TFilePath& saveDir_)
 
   LogInfo << "Writing data sample events..." << std::endl;
   for( auto& sample : _dataPropagator_.getSampleSet().getSampleList() ){
-    if( not sample.isEnabled() ){ continue; }
+    if( not sample.isEnabled() or sample.hasHistogramSnapshot() ){ continue; }
     _eventTreeWriter_.writeEvents( saveDir_.getSubDir("data").getSubDir(sample.getName()), sample.getEventList() );
   }
 
@@ -400,6 +403,21 @@ void LikelihoodInterface::loadDataPropagator(){
     }
   }
 
+  const bool hasAdditiveResponse = _modelPropagator_.hasAdditiveResponse();
+  LogThrowIf(hasAdditiveResponse and _dataType_ == DataType::Toy,
+      "Toy data generation with Additive RF is unavailable");
+  if( isAsimov and (_useBinnedAsimov_ or hasAdditiveResponse) and _dataType_ != DataType::Toy ){
+    if( hasAdditiveResponse ){ _modelPropagator_.propagateParameters(); }
+    LogThrowIf(_plotGenerator_.requiresDataEvents() and not GundamGlobals::isLightOutputMode(),
+               "useBinnedAsimov requires disabling event-based data plots or using --light-mode.");
+    LogInfo << "Taking a binned snapshot of the Asimov prediction..." << std::endl;
+    const auto& model = _modelPropagator_.getSampleSet().getSampleList();
+    auto& data = _dataPropagator_.getSampleSet().getSampleList();
+    for( size_t i = 0; i < data.size(); ++i ){ data[i].copyHistogramSnapshotFrom(model.at(i)); }
+    _dataPropagator_.printBreakdowns();
+    return;
+  }
+
   if( isAsimov ){
     // don't reload, just use the _modelPropagator_
     if( _dataType_ == DataType::Toy ){
@@ -439,6 +457,7 @@ void LikelihoodInterface::loadDataPropagator(){
       dataDispenser->getParameters().isData = true;
 
       if( not dataDispenser->getParameters().evalModelAt.empty() ){
+        LogThrowIf(hasAdditiveResponse, "evalModelAt cannot copy Additive RF via data events");
         LogInfo << "Generating data histograms using model evaluated with a set of parameters" << std::endl;
 
         LogInfo << "Injecting parameters to the model..." << std::endl;
