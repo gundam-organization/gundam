@@ -73,6 +73,7 @@ protected:
   void saveGradientSteps(TDirectory* saveDir_);
 
 private:
+  void updateFitParameterState();
   void updateFitParameterFixedStates();
   void setMinimizerFunction();
 
