@@ -95,15 +95,15 @@ void ParameterScanner::initializeImpl() {
         _scanDataDict_.emplace_back();
         auto& scanEntry = _scanDataDict_.back();
         scanEntry.yPoints = std::vector<double>(_nbPoints_+1,0);
-        scanEntry.folder = "llhStat/" + samplePair.model->getName() + "/bin_" + std::to_string(binContext.bin.getIndex());
+        scanEntry.folder = "llhStat/" + samplePair.model->getName() + "/bin_" + std::to_string(binContext.getBin().getIndex());
         scanEntry.title = Form(R"(Stat LLH Scan of sample "%s", bin #%d "%s")",
                                samplePair.model->getName().c_str(),
-                               binContext.bin.getIndex(),
-                               binContext.bin.getSummary().c_str());
+                               binContext.getBin().getIndex(),
+                               binContext.getBin().getSummary().c_str());
         scanEntry.yTitle = "Stat LLH value";
         // TODO: check if the sample data/MC match in the initialization sequence
         auto* samplePairPtr = &samplePair;
-        int iBin = binContext.bin.getIndex();
+        int iBin = binContext.getBin().getIndex();
         scanEntry.evalY = [this, samplePairPtr, iBin](){ return _likelihoodInterfacePtr_->getJointProbabilityPtr()->eval( *samplePairPtr, iBin ); };
       }
     }
@@ -126,11 +126,11 @@ void ParameterScanner::initializeImpl() {
         _scanDataDict_.emplace_back();
         auto& scanEntry = _scanDataDict_.back();
         scanEntry.yPoints = std::vector<double>(_nbPoints_+1,0);
-        scanEntry.folder = "weight/" + sample.getName() + "/bin_" + std::to_string(binContext.bin.getIndex());
+        scanEntry.folder = "weight/" + sample.getName() + "/bin_" + std::to_string(binContext.getBin().getIndex());
         scanEntry.title = Form(R"(MC event weight scan of sample "%s", bin #%d "%s")",
                                sample.getName().c_str(),
-                               binContext.bin.getIndex(),
-                               binContext.bin.getSummary().c_str());
+                               binContext.getBin().getIndex(),
+                               binContext.getBin().getSummary().c_str());
         scanEntry.yTitle = "Total MC event weight";
         auto* samplePtr = &sample;
         auto* binSumWeightPtr = &binContent.sumWeights;
