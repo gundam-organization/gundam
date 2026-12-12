@@ -1,4 +1,5 @@
 #include "PythonInterface.h"
+#include "ParameterGradient.h"
 #include "ParametersManager.h"
 #include "TMatrixDSym.h"
 #include "OpaqueVectors.h"
@@ -6,6 +7,12 @@
 #include <pybind11/stl.h>
 
 void PythonInterface::bindParametersManager(pybind11::module_& module){
+  pybind11::class_<ParameterGradient>(module, "ParameterGradient")
+  .def(pybind11::init())
+  .def("getValue", &ParameterGradient::getValue, pybind11::arg("parameter"))
+  .def("resetValue", &ParameterGradient::resetValue, pybind11::arg("parameter"))
+  ;
+
   pybind11::class_<Parameter>(module, "Parameter")
   .def("getName", &Parameter::getName)
   .def("getFullTitle", &Parameter::getFullTitle)

@@ -57,10 +57,16 @@ public:
   void build(const ConfigReader& binningConfig_);
   void registerBinning(BinningManager& manager_);
   void bindBinning(const std::vector<std::string>& variableNames_);
+  void copySnapshotFrom(const Histogram& source_);
+  void clearSnapshot(){ _isSnapshot_ = false; }
   // Rebinning can reuse the previous bin when it still contains the event.
   [[nodiscard]] int findBinIndex(const Event& event_, int previousBinIndex_ = -1) const;
   [[nodiscard]] BinningResponse::EventResponse evaluateEventBinningResponse(const Event& event_) const;
   [[nodiscard]] std::vector<BinningResponse::BinFraction> evaluateBinningResponse(const Event& event_) const;
+  void validateGradientVariable(const std::string& name_) const;
+  [[nodiscard]] BinningResponse::ResponseGradient evalBinningGradient(const Event& event_) const{
+    return _binningResponse_.evalGradient(event_.getVariables());
+  }
   void throwEventMcError();
   // With a binning response, fluctuates bin contents only; refilling discards the throw.
   void throwStatError(bool useGaussThrow_ = false);
@@ -92,6 +98,7 @@ private:
   static void fillBinContent(const std::vector<EventContribution>& contributions_, BinContent& content_);
 
   BinContent _outsideBinContent_;
+  bool _isSnapshot_{false};
   std::vector<EventContribution> _outsideContributionList_;
   std::vector<ResponseWorker> _responseWorkers_;
   BinningResponse _binningResponse_;

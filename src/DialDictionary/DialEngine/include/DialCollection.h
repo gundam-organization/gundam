@@ -73,9 +73,9 @@ public:
   void setIndex(int index){ _index_ = index; }
   void setSupervisedParameterIndex(int supervisedParameterIndex){ _supervisedParameterIndex_ = supervisedParameterIndex; }
   void setSupervisedParameterSetIndex(int supervisedParameterSetIndex){ _supervisedParameterSetIndex_ = supervisedParameterSetIndex; }
+  void setParameterSetList(std::vector<ParameterSet>* parameterSetList_){ _parameterSetListPtr_ = parameterSetList_; }
   void setIsCompositeNode(bool isCompositeNode_){ _isCompositeNode_ = isCompositeNode_; }
   void setCompositeParentIndex(int index_){ _compositeParentIndex_ = index_; }
-  void setParameterSetList(std::vector<ParameterSet>* parameterSetList_){ _parameterSetListPtr_ = parameterSetList_; }
 
   // const getters
   auto getSupervisedParameterSetIndex() const{ return _supervisedParameterSetIndex_; }
@@ -149,6 +149,7 @@ public:
   // response supervisor, dialBase (what actually calculates the weight) into
   // a single object and provide the methods to calculate the dial weight.
   std::vector<DialInterface> &getDialInterfaceList(){ return _dialInterfaceList_; }
+  const std::vector<DialInterface>& getDialInterfaceList() const{ return _dialInterfaceList_; }
 
   // The different sets of parameters to use for the interfaces.  There is a
   // single set of inputs for each DialBase in the collection, or a different
