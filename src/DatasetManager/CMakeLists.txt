@@ -47,3 +47,8 @@ target_link_libraries( ${LIB_NAME}
 install( TARGETS ${LIB_NAME} DESTINATION lib )
 #Can uncomment this to install the headers... but is it really neccessary?
 # install(FILES ${HEADERS} DESTINATION include)
+
+if(TARGET ROOT::ROOTNTuple AND ROOT_VERSION VERSION_GREATER_EQUAL 6.36)
+  target_compile_definitions(${LIB_NAME} PRIVATE GUNDAM_HAS_RNTUPLE)
+  target_link_libraries(${LIB_NAME} PRIVATE ROOT::ROOTNTuple)
+endif()
