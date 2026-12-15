@@ -10,6 +10,7 @@
 
 #include "Logger.h"
 
+#include <cmath>
 #include <sstream>
 #include <utility>
 
@@ -303,6 +304,22 @@ void ParametersManager::throwParametersFromGlobalCovariance(bool quietVerbose_){
 
     // reached this point: all parameters are within bounds
     break;
+  }
+}
+
+void ParametersManager::warnPrefitParametersAtLimits() const{
+  for( const auto& parSet : _parameterSetList_ ){
+    if( not parSet.isEnabled() ){ continue; }
+    for( const auto* parList : {&parSet.getParameterList(), &parSet.getEigenParameterList()} ){
+      for( const auto& par : *parList ){
+        if( not par.isEnabled() ){ continue; }
+        const auto value = par.getParameterValue();
+        const auto& limits = par.getParameterLimits();
+        LogWarningIf(std::isfinite(value) and (value == limits.min or value == limits.max))
+            << "Pre-fit parameter " << par.getFullTitle() << " is at a limit (value "
+            << value << ", limits " << limits << ")." << std::endl;
+      }
+    }
   }
 }
 

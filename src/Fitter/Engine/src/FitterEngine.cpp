@@ -350,7 +350,9 @@ void FitterEngine::fit(){
   std::string llhState{getLikelihoodInterface().getSummary()};
   LogInfo << llhState << std::endl;
 
-  _preFitParState_ = getLikelihoodInterface().getModelPropagator().getParametersManager().exportParameterInjectorConfig();
+  const auto& parametersManager = getLikelihoodInterface().getModelPropagator().getParametersManager();
+  parametersManager.warnPrefitParametersAtLimits();
+  _preFitParState_ = parametersManager.exportParameterInjectorConfig();
 
   _outputDirectory_.write([&](TDirectory* saveDir){
     auto preFitDir(GenericToolbox::mkdirTFile( saveDir, "preFit" ));
@@ -431,6 +433,7 @@ void FitterEngine::fit(){
     this->evaluateLikelihood();
 
     LogInfo << getLikelihoodInterface().getSummary() << std::endl;
+    parametersManager.warnPrefitParametersAtLimits();
   }
 
   _outputDirectory_.write([&](TDirectory* saveDir){
