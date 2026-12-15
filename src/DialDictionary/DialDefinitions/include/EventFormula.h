@@ -28,7 +28,12 @@ public:
   [[nodiscard]] std::string getDialTypeName() const override { return "EventFormula"; }
   [[nodiscard]] double evalResponse(const DialInputBuffer& input_) const override;
   [[nodiscard]] std::string getSummary() const override;
+  [[nodiscard]] const DialBase* getFormula() const{ return _formula_; }
+  [[nodiscard]] const Definition& getDefinition() const{ return *_definition_; }
+  [[nodiscard]] const std::vector<double>& getEventValues() const{ return _eventValues_; }
 
+  [[nodiscard]] static double readEventValue(const std::string& name_, const Event& event_,
+      const DialInputBuffer::ParameterReference::MirrorEdges& mirrorEdges_);
   static void appendEventValues(std::vector<double>& values_, const Definition& definition_, const Event& event_,
                                 const DialInputBuffer::ParameterReference::MirrorEdges& mirrorEdges_);
   [[nodiscard]] static DialInputBuffer bindInputs(const Definition& definition_, const double* eventValues_,

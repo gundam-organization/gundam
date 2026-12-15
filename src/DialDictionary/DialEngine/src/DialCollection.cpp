@@ -115,7 +115,7 @@ void DialCollection::prepareCompositeInputs(ConfigReader& config_){
   LogThrowIf(config_.hasField("dialInputList"),
              "Composite: declare parameterName or parameterIndex in nodes, without an outer dialInputList");
   auto options = config_.fetchValue<ConfigReader>("options");
-  options.defineFields({{"nodes"}, {"output"}});
+  options.defineFields({{"nodes"}, {"output"}, {"outputs"}});
   options.checkConfiguration();
   auto nodes = options.fetchValue<ConfigReader>("nodes");
   JsonType normalizedNodes = JsonType::array();

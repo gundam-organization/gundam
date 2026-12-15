@@ -19,6 +19,11 @@ class DialCollection;
 // the ordinary dial selected for that event by DataDispenser.
 class CompositeDial : public DialBase {
 public:
+  struct Output {
+    int nodeIndex;
+    std::string variable;
+    std::string mode;
+  };
   struct Input {
     std::string name;
     int bufferIndex{-1};
@@ -32,10 +37,8 @@ public:
   };
   class NodeSettingsCache {
   public:
-    const NodeSettings* get(
-        const DialInterface& interface_,
-        const std::optional<DialInputBuffer::ParameterReference::MirrorEdges>& configuredMirrorEdges_,
-        size_t parameterInputCount_,
+    const NodeSettings* get(const DialInterface& interface_, size_t inputCount_,
+        const std::optional<DialInputBuffer::ParameterReference::MirrorEdges>& mirror_,
         const std::shared_ptr<const EventFormula::Definition>& eventFormula_);
   private:
     std::mutex _mutex_;
@@ -46,7 +49,7 @@ public:
     std::shared_ptr<const ConfigReader> config;
     std::vector<Input> inputs;
     int collectionIndex{-1};
-    std::optional<DialInputBuffer::ParameterReference::MirrorEdges> configuredMirrorEdges;
+    std::optional<DialInputBuffer::ParameterReference::MirrorEdges> mirrorEdges;
     std::shared_ptr<NodeSettingsCache> settingsCache{std::make_shared<NodeSettingsCache>()};
   };
   struct NodeBinding {
@@ -67,21 +70,39 @@ public:
     return _definition_->nodes;
   }
   [[nodiscard]] const auto& getNodes() const { return _definition_->nodes; }
+  [[nodiscard]] const auto& getEvaluationOrder() const { return _definition_->evaluationOrder; }
+  [[nodiscard]] const auto& getOutputs() const { return _definition_->outputs; }
+  [[nodiscard]] std::vector<double> evalOutputs(const DialInputBuffer& input_) const;
+  void prepareEventInputs(const std::vector<DialCollection>& collections_);
+  [[nodiscard]] int getOutputIndex() const { return _outputIndex_; }
   [[nodiscard]] bool isBound() const { return _isBound_; }
   [[nodiscard]] int getInputCount() const { return _inputCount_; }
+  auto& getNodeBindings(){ return _nodeBindings_; }
   [[nodiscard]] const auto& getNodeBindings() const { return _nodeBindings_; }
   [[nodiscard]] const double* getNodeEventValues(const NodeBinding& binding_) const;
   void bind(const std::function<const DialInterface*(int)>& findInterface_, const Event* event_ = nullptr,
             const std::function<const DialCollection&(int)>& findCollection_ = {});
 
 private:
+  [[nodiscard]] DialInputBuffer makeNodeInputs(const Node& node_, const NodeBinding& binding_, const DialInputBuffer& input_,
+      const std::vector<double>& responses_) const;
+  [[nodiscard]] std::vector<double> evalNodes(const DialInputBuffer& input_) const;
+  [[nodiscard]] DialInputBuffer bindEventInputs(int index_, const DialInputBuffer& input_) const;
   int _inputCount_{0};
   int _outputIndex_{-1};
   bool _isBound_{false};
-  // Collection setup detaches on modification; event copies share the graph.
+  // Definition copies detach only during collection setup. Event bindings keep
+  // their own curves and response settings while sharing the complete graph.
   struct Definition {
     std::vector<Node> nodes;
     std::vector<int> evaluationOrder;
+    std::vector<Output> outputs;
+    struct EventInput {
+      std::string name;
+      DialInputBuffer::ParameterReference::MirrorEdges mirror;
+    };
+    std::vector<EventInput> eventInputs;
+    std::vector<std::vector<std::size_t>> eventInputIndices;
   };
   std::shared_ptr<Definition> _definition_{std::make_shared<Definition>()};
   std::vector<NodeBinding> _nodeBindings_;
