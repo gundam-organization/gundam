@@ -233,6 +233,8 @@ void CompositeDial::bind(const std::function<const DialInterface*(int)>& findInt
     const auto* interface = findInterface_(node.collectionIndex);
     LogThrowIf(interface == nullptr or interface->getDialBaseRef() == nullptr,
                "Composite: node " << node.name << " has no dial for this event (dataset, condition, bin or empty dial)");
+    const auto* collection = event_ != nullptr ? &findCollection_(node.collectionIndex) : nullptr;
+    const auto eventFormula = collection != nullptr ? collection->getEventFormulaDefinition() : nullptr;
     if( const auto* composite = dynamic_cast<const CompositeDial*>(interface->getDialBaseRef());
         composite != nullptr and not composite->isBound() ){
       auto bound = std::make_shared<CompositeDial>(*composite);
@@ -242,14 +244,9 @@ void CompositeDial::bind(const std::function<const DialInterface*(int)>& findInt
     else{ binding.dial = interface->getDial().dialPtr; }
     const auto parameterInputCount = std::count_if(node.inputs.begin(), node.inputs.end(),
         [](const Input& input_){ return input_.eventVariable.empty(); });
-    std::shared_ptr<const EventFormula::Definition> eventFormula;
-    if( event_ != nullptr ){
-      const auto& collection = findCollection_(node.collectionIndex);
-      eventFormula = collection.getEventFormulaDefinition();
-      if( eventFormula != nullptr and getOutputs().empty() ){
-        binding.firstEventValue = _eventValues_.size();
-        EventFormula::appendEventValues(_eventValues_, *eventFormula, *event_, collection.getEventInputMirrorEdges());
-      }
+    if( eventFormula != nullptr and getOutputs().empty() ){
+      binding.firstEventValue = _eventValues_.size();
+      EventFormula::appendEventValues(_eventValues_, *eventFormula, *event_, collection->getEventInputMirrorEdges());
     }
     binding.settings = node.settingsCache->get(*interface, parameterInputCount, node.mirrorEdges, eventFormula);
     const auto type = node.config->fetchValue<std::string>("dialType");

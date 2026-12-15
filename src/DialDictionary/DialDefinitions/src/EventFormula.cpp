@@ -31,7 +31,7 @@ double EventFormula::readEventValue(const std::string& name_, const Event& event
   const auto index = variables.findVarIndex(name_, false);
   LogThrowIf(index < 0,
              "EventFormula: missing eventVariable \"" << name_ << "\" on event " << event_);
-  double value = variables.getVarList().at(index).getVarAsDouble();
+  double value = variables.getDouble(index);
   if( not std::isnan(mirrorEdges_.minValue) ){
     value = std::abs(std::fmod(value - mirrorEdges_.minValue, 2 * mirrorEdges_.range));
     if( value > mirrorEdges_.range ){ value = 2 * mirrorEdges_.range - value; }

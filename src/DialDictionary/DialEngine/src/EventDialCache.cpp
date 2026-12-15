@@ -229,7 +229,7 @@ void EventDialCache::buildReferenceCache( SampleSet& sampleSet_, std::vector<Dia
           responses.emplace_back();
           target = responses.end() - 1;
           target->variableIndex = variableIndex;
-          target->referenceValue = variables.getVarList().at(variableIndex).getVarAsDouble();
+          target->referenceValue = variables.getDouble(variableIndex);
         }
         if( mode_ == DialCollection::VariableResponseMode::Multiply ){ target->multiplyDials.push_back(responseIndex); }
         else if( mode_ == DialCollection::VariableResponseMode::Add ){ target->addDials.push_back(responseIndex); }
@@ -363,6 +363,6 @@ void EventDialCache::applyVariableResponses(CacheEntry& entry_){
     for( auto index : target.multiplyDials ){ value *= entry_.dialResponseCacheList[index].getResponse(); }
     for( auto index : target.addDials ){ value += entry_.dialResponseCacheList[index].getResponse(); }
     // Dial responses are continuous values, including when the source branch was integral.
-    entry_.event->getVariables().getVarList()[target.variableIndex].set(value);
+    entry_.event->getVariables().setDouble(target.variableIndex, value);
   }
 }

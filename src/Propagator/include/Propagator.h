@@ -47,6 +47,7 @@ public:
   [[nodiscard]] auto getIThrow() const { return _iThrow_; }
   [[nodiscard]] auto isDebugPrintLoadedEvents() const { return _debugPrintLoadedEvents_; }
   [[nodiscard]] auto getDebugPrintLoadedEventsNbPerSample() const { return _debugPrintLoadedEventsNbPerSample_; }
+  [[nodiscard]] const BinningManager& getBinningManager() const{ return _binningManager_; }
   [[nodiscard]] auto& getSampleSet() const { return _sampleSet_; }
   [[nodiscard]] auto& getDialManager() const { return _dialManager_; }
   [[nodiscard]] auto& getEventDialCache() const { return _eventDialCache_; }
@@ -148,6 +149,7 @@ private:
   int _iThrow_{-1};
 
   // Sub-layers
+  BinningManager _binningManager_{};
   SampleSet _sampleSet_{};
   EventDialCache _eventDialCache_{};
   EventVariableResponseCache _eventVariableResponseCache_{};

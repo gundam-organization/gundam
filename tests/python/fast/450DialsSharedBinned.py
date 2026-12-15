@@ -16,28 +16,40 @@ def write_input(path):
 #include <TGraph.h>
 #include <TSystem.h>
 #include <TObjArray.h>
+#include <limits>
+#include <vector>
 {
  {
   TFile output(OUTPUT_PATH, "RECREATE");
   TTree tree("events", "events");
-  double coordinate = 0.;
-  tree.Branch("X", &coordinate, "X/D");
-  for (double x : {.25, .75, 1.25, 1.75, 2.25, 2.75, 3.25}) {
-    coordinate = x;
-    tree.Fill();
+  double x = 0., y = 0.;
+  tree.Branch("X", &x, "X/D");
+  tree.Branch("Y", &y, "Y/D");
+  // Include exact edges and a NaN to exercise the grid and its scan fallback.
+  for (double row : {-2., 0.}) {
+    y = row;
+    for (double column : {.25, .75, 1., 1.25, 1.75, 2., 2.25, 2.75, 3., 3.25,
+                          std::numeric_limits<double>::quiet_NaN()}) {
+      x = column;
+      tree.Fill();
+    }
   }
   tree.Write();
-  TObjArray dials;
-  dials.SetOwner(true);
-  for (double scale : {.125, .125, .25, 0.}) {
-    auto* graph = new TGraph(4);
-    for (int knot = 0; knot < 4; ++knot) {
-      double x = knot - 1.;
-      graph->SetPoint(knot, x, 1. + scale*x*x);
+  auto writeDials = [](const char* name, const std::vector<double>& scales) {
+    TObjArray dials;
+    dials.SetOwner(true);
+    for (double scale : scales) {
+      auto* graph = new TGraph(4);
+      for (int knot = 0; knot < 4; ++knot) {
+        double x = knot - 1.;
+        graph->SetPoint(knot, x, 1. + scale*x*x);
+      }
+      dials.Add(graph);
     }
-    dials.Add(graph);
-  }
-  dials.Write("dials", TObject::kSingleKey);
+    dials.Write(name, TObject::kSingleKey);
+  };
+  writeDials("firstDials", {.125, 0., .125, .25, 0., .125, .25, .0625});
+  writeDials("secondDials", {0., .0625, .125, .25, .25, 0., .0625, .125});
  }
  gSystem->Exit(0);
 }
@@ -48,7 +60,8 @@ def exercise(path, threads):
     import GUNDAM
     GUNDAM.setLightOutputMode(True)
     GUNDAM.setNumberOfThreads(threads)
-    binning = {'binningDefinition': [{'name': 'X', 'edges': [0, 1, 2, 3, 4]}]}
+    binning = {'binningDefinition': [{'name': 'Y', 'edges': [-2, 0, 3]},
+                                      {'name': 'X', 'edges': [0, 1, 2, 3, 4]}]}
     config = {'enablePca': False, 'scaleParStepWithChi2Response': False,
               'generateSamplePlots': False, 'generateOneSigmaPlots': False,
               'likelihoodInterfaceConfig': {
@@ -62,8 +75,8 @@ def exercise(path, threads):
                 'name': 'shape', 'isEnabled': True, 'nominalStepSize': .1,
                 'parameterDefinitions': [{'parameterName': 'p', 'priorValue': .5, 'priorType': 'Flat'}],
                 'dialSetDefinitions': [{'dialType': 'Spline', 'binning': binning,
-                    'dialsFilePath': str(path), 'dialsList': 'dials',
-                    'dialInputList': [{'name': 'p'}]}]}]}}}}
+                    'dialsFilePath': str(path), 'dialsList': name,
+                    'dialInputList': [{'name': 'p'}]} for name in ('firstDials', 'secondDials')]}]}}}}
     engine = GUNDAM.FitterEngine()
     engine.configure(GUNDAM.ConfigUtils.ConfigReader(GUNDAM.JsonType(json.dumps(config))))
     engine.initialize()
@@ -71,16 +84,25 @@ def exercise(path, threads):
     propagator = likelihood.getModelPropagator()
     interfaces = [dial.getDialInterface() for entry in propagator.getEventDialCache().getCache()
                   for dial in entry.getDialResponseCacheList()]
-    # The unit-response bin has no dial. Equal curves in the first two bins
-    # retain separate interfaces, each referenced by two events in each sample.
-    assert len(interfaces) == 12, len(interfaces)
-    assert len({id(interface) for interface in interfaces}) == 3
+    samples = propagator.getSampleSet().getSampleList()
+    histograms = [sample.getHistogram() for sample in samples]
+    assert histograms[0].getBinningId() == histograms[1].getBinningId()
+    bins = [context.bin for context in histograms[0].getBinContextList()]
+    # Each collection disables a different response while sharing the full geometry.
+    assert len(interfaces) == 64, len(interfaces)
+    assert len({id(interface) for interface in interfaces}) == 12
+    for interface in interfaces:
+        dial_bin = interface.getDialBinRef()
+        assert dial_bin is bins[dial_bin.getIndex()]
     parameter = propagator.getParametersManager().getParameterSetsList()[0].getParameterList()[0]
     for value in (.5, 0., 1.5, .25, .5):
         parameter.setParameterValue(value)
         likelihood.propagateAndEvalLikelihood()
-        expected = [2 * (1 + .125 * value * value)] * 2 + [2 * (1 + .25 * value * value), 1.]
-        for sample in propagator.getSampleSet().getSampleList():
+        expected = [count * (1 + first * value**2) * (1 + second * value**2)
+                    for count, first, second in zip((3, 3, 3, 2) * 2,
+                                                     (.125, 0., .125, .25, 0., .125, .25, .0625),
+                                                     (0., .0625, .125, .25, .25, 0., .0625, .125))]
+        for sample in samples:
             actual = [content.sumWeights for content in sample.getHistogram().getBinContentList()]
             assert all(math.isclose(a, b, rel_tol=1e-12, abs_tol=1e-12)
                        for a, b in zip(actual, expected)), (actual, expected)

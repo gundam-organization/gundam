@@ -28,19 +28,29 @@ void Histogram::build(const ConfigReader& binningConfig_){
   binContentList.resize( nBins );
   binContextList.resize( nBins );
 
-  // filling bin contexts
-  for( int iBin = 0 ; iBin < nBins ; iBin++ ){
-    binContextList[iBin].bin = binning.getBinList()[iBin];
+  _boundBinning_.clear();
+  _boundVariableNames_.clear();
+  _binning_ = {invalidBinningId, std::make_shared<const Binning>(std::move(binning.getBinList()))};
+  for( int iBin = 0; iBin < nBins; ++iBin ){
+    binContextList[iBin]._bin_ = { _binning_.bins, &_binning_.bins->at(iBin) };
   }
-
+}
+void Histogram::registerBinning(BinningManager& manager_){
+  _binning_ = manager_.registerBinning(_binning_.bins);
+  for( int iBin = 0; iBin < nBins; ++iBin ){
+    binContextList[iBin]._bin_ = { _binning_.bins, &_binning_.bins->at(iBin) };
+  }
+}
+void Histogram::bindBinning(const std::vector<std::string>& variableNames_){
+  if( _boundVariableNames_ == variableNames_ ){ return; }
+  auto bins = bindBinningVariables(getBinning(), variableNames_);
+  _boundVariableNames_ = variableNames_;
+  _boundBinning_ = std::move(bins);
 }
 void Histogram::configureBinningResponse(const ConfigReader& config_){
   _binningResponse_.setConfig(config_);
   _binningResponse_.configure();
-  std::vector<Bin> bins;
-  bins.reserve(binContextList.size());
-  for( const auto& context : binContextList ){ bins.emplace_back(context.bin); }
-  _binningResponse_.build(bins);
+  _binningResponse_.build(getBinning());
 }
 BinningResponse::EventResponse Histogram::evaluateEventBinningResponse(const Event& event_) const{
   if( isBinningResponseEnabled() ){
@@ -77,17 +87,14 @@ void Histogram::fillBinContent(const std::vector<EventContribution>& contributio
   content_.sqrtSumSqWeights = std::sqrt(content_.sqrtSumSqWeights);
 }
 int Histogram::findBinIndex(const Event& event_, int previousBinIndex_) const{
+  const auto& bins = _boundBinning_.empty() ? getBinning() : _boundBinning_;
   // BinSet rejects overlapping bins, so a valid previous bin is unambiguous.
-  if( previousBinIndex_ >= 0 and size_t(previousBinIndex_) < binContextList.size() ){
-    const auto& bin = binContextList[previousBinIndex_].bin;
+  if( previousBinIndex_ >= 0 and size_t(previousBinIndex_) < bins.size() ){
+    const auto& bin = bins[previousBinIndex_];
     if( event_.getVariables().isInBin(bin) ){ return bin.getIndex(); }
   }
-  for( const auto& binContext : binContextList ){
-    if( event_.getVariables().isInBin(binContext.bin) ){
-      return binContext.bin.getIndex();
-    }
-  }
-  return -1;
+  const int position = event_.getVariables().findBinIndex(bins);
+  return position == -1 ? -1 : bins[position].getIndex();
 }
 void Histogram::throwEventMcError(){
   if( isBinningResponseEnabled() ){

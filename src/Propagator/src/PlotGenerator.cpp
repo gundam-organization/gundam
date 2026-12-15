@@ -741,7 +741,7 @@ void PlotGenerator::defineHistogramHolders() {
       for( auto& event : samplePtr->getEventList() ){
         for( auto& entry : splitVarsDictionary.entryList ){
           if( entry.name.empty() ){ continue; }
-          auto splitValue = int( event.getVariables().getVarList()[event.getVariables().findVarIndex( entry.name )].getVarAsDouble() );
+          auto splitValue = int( event.getVariables().getDouble(event.getVariables().findVarIndex(entry.name)) );
           GenericToolbox::addIfNotInVector(splitValue, entry.fetchSample( samplePtr ).splitValueList);
         } // splitVarList
       } // Event
@@ -811,16 +811,16 @@ void PlotGenerator::defineHistogramHolders() {
                 for( const auto& binContext : sample.getHistogram().getBinContextList() ){
                   std::string variableNameForBinning{sampleObsBinning};
 
-                  if( not GenericToolbox::doesElementIsInVector(sampleObsBinning, binContext.bin.getEdgesList(), [](const Bin::Edges& e){ return e.varName; }) ){
+                  if( not GenericToolbox::doesElementIsInVector(sampleObsBinning, binContext.getBin().getEdgesList(), [](const Bin::Edges& e){ return e.varName; }) ){
                     for( auto& sampleVar : histDef.sampleVariableIfNotAvailable ){
-                      if( GenericToolbox::doesElementIsInVector(sampleVar, binContext.bin.getEdgesList(), [](const Bin::Edges& e){ return e.varName; }) ){
+                      if( GenericToolbox::doesElementIsInVector(sampleVar, binContext.getBin().getEdgesList(), [](const Bin::Edges& e){ return e.varName; }) ){
                         variableNameForBinning = sampleVar;
                         break;
                       }
                     }
                   } // sampleObsBinning not in the sample binning
 
-                  const Bin::Edges* edges{binContext.bin.getVarEdgesPtr(variableNameForBinning)};
+                  const Bin::Edges* edges{binContext.getBin().getVarEdgesPtr(variableNameForBinning)};
                   if( edges == nullptr ){
                     LogWarning << "Can't use sample binning for var " << variableNameForBinning << " and sample " << sample.getName() << std::endl;
                     varNotAvailable = true;
@@ -982,13 +982,13 @@ void PlotGenerator::buildEventBinCache( const std::vector<HistHolder *> &histPtr
         for( const auto& event : *eventListPtr ){
           int splitValue;
           if( not histPtr->splitVarName.empty() ){
-            splitValue = event.getVariables().fetchVariable(histPtr->splitVarName).get().getValue<int>();
+            splitValue = event.getVariables().getValue(event.getVariables().findVarIndex(histPtr->splitVarName)).getValue<int>();
           }
 
           if( histPtr->splitVarName.empty() or splitValue == histPtr->splitVarValue){
 
             if( histPtr->varToPlot == "Raw" ){ iBin = event.getIndices().bin + 1; }
-            else                             { iBin = histPtr->histPtr->FindBin(event.getVariables().fetchVariable(histPtr->varToPlot).getVarAsDouble()); }
+            else                             { iBin = histPtr->histPtr->FindBin(event.getVariables().getDouble(event.getVariables().findVarIndex(histPtr->varToPlot))); }
 
             if( iBin > 0 and iBin <= histPtr->histPtr->GetNbinsX() ){
               // so it's a valid bin!

@@ -63,7 +63,8 @@ public:
   [[nodiscard]] size_t getNbBinnedEvents() const;
 
   // core
-  void reserveEventMemory(size_t dataSetIndex_, size_t nEvents, const Event &eventBuffer_);
+  void reserveEventMemory(size_t dataSetIndex_, size_t nEvents, const Event &eventBuffer_,
+                          bool compactVariables_ = false);
   void shrinkEventList(size_t newTotalSize_);
   void updateEventBinning();
   void updateEventBinning(GenericToolbox::ParallelWorker& threadPool_);

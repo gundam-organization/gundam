@@ -81,28 +81,23 @@ template<typename T> void EventTreeWriter::writeEventsTemplate(const GenericTool
 
   struct LeavesDictionary{
     std::string leafDefinitionStr{};
-    bool disableArray{false};
-
-    void dropData(GenericToolbox::RawDataArray& arr_, const GenericToolbox::AnyType& var_){
-      arr_.writeMemoryContent(
-          var_.getPlaceHolderPtr()->getVariableAddress(),
-          var_.getPlaceHolderPtr()->getVariableSize()
-      );
-      if( disableArray ){ return; }
-    }
+    size_t variableIndex{0};
   };
   std::vector<LeavesDictionary> lDict;
 
 
   auto* evPtr = EventTreeWriter::getEventPtr(eventList_[0]);
   if( evPtr != nullptr and evPtr->getVariables().getNameListPtr() != nullptr ){
-    for( auto& varName : *EventTreeWriter::getEventPtr(eventList_[0])->getVariables().getNameListPtr() ){
-      auto& var = evPtr->getVariables().fetchVariable( varName ).get();
+    const auto& variables = evPtr->getVariables();
+    const auto& names = *variables.getNameListPtr();
+    for( size_t i = 0; i < names.size(); ++i ){
+      const auto& varName = names[i];
+      auto var = variables.getValue(i);
       char typeTag = GenericToolbox::findOriginalVariableType(var);
       LogContinueIf( typeTag == 0 or typeTag == char(0xFF), varName << " has an invalid leaf type." );
 
       lDict.emplace_back();
-      lDict.back().disableArray = true;
+      lDict.back().variableIndex = i;
 
       std::string leafDefStr{ varName };
 //      if(not disableArrays_ and lH.size() > 1){ leafDefStr += "[" + std::to_string(lH.size()) + "]"; }
@@ -120,7 +115,7 @@ template<typename T> void EventTreeWriter::writeEventsTemplate(const GenericTool
       branchDefStr += lDict[iLeaf].leafDefinitionStr;
       leafNamesList.emplace_back(
           lDict[iLeaf].leafDefinitionStr.substr(0,lDict[iLeaf].leafDefinitionStr.find("[")).substr(0, lDict[iLeaf].leafDefinitionStr.find("/")));
-      lDict[iLeaf].dropData(loadedLeavesArr, EventTreeWriter::getEventPtr(eventList_[0])->getVariables().getVarList()[iLeaf].get()); // resize buffer
+      evPtr->getVariables().writeValue(lDict[iLeaf].variableIndex, loadedLeavesArr);
     }
     loadedLeavesArr.lock();
     tree->Branch("Leaves", &loadedLeavesArr.getRawDataArray()[0], branchDefStr.c_str());
@@ -219,10 +214,7 @@ template<typename T> void EventTreeWriter::writeEventsTemplate(const GenericTool
 
     loadedLeavesArr.resetCursor();
     for( int iLeaf = 0 ; iLeaf < lDict.size() ; iLeaf++ ){
-      lDict[iLeaf].dropData(
-          loadedLeavesArr,
-          EventTreeWriter::getEventPtr( cacheEntry )->getVariables().getVarList()[iLeaf].get()
-      );
+      EventTreeWriter::getEventPtr(cacheEntry)->getVariables().writeValue(lDict[iLeaf].variableIndex, loadedLeavesArr);
     }
 
     if( writeDials ){

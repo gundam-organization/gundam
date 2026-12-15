@@ -275,10 +275,26 @@ void RootMinimizer::dumpMinuit2State() {
   }
 }
 
+void RootMinimizer::updateFitParameterState(){
+  updateFitParameterFixedStates();
+  const auto& fitParameters = getMinimizerFitParameterPtr();
+  LogDebug << "Synchronizing starting values and fixed states for "
+           << fitParameters.size() << " fit parameters with ROOT." << std::endl;
+  for( std::size_t iFitPar = 0; iFitPar < fitParameters.size(); ++iFitPar ){
+    const auto& fitPar = *fitParameters[iFitPar];
+    double value = fitPar.getParameterValue();
+    if( useNormalizedFitSpace() ){
+      value = ParameterSet::toNormalizedParValue(value, fitPar);
+    }
+    LogThrowIf(not _rootMinimizer_->SetVariableValue(iFitPar, value),
+               "Could not set the starting value for " << fitPar.getFullTitle());
+  }
+}
+
 void RootMinimizer::minimize(){
   // calling the common routine
   this->MinimizerBase::minimize();
-  updateFitParameterFixedStates();
+  updateFitParameterState();
   LogWarningIf(isCheckFlatDirectionsBeforeMinimizeEnabled() and checkFlatDirections() > 0)
   << "Flat LLH directions were detected, the fit might fail."
   << std::endl;

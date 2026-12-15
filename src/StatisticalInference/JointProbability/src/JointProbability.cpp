@@ -41,7 +41,7 @@ namespace JointProbability{
         binFlags.isZeroPredictionAtPrior = true;
         LogNotice << "Ignoring bin with zero prediction at prior: "
                    << samplePair.model->getName()
-                   << "/" << modelHist.getBinContextList()[iBin].bin.getSummary()
+                   << "/" << modelHist.getBinContextList()[iBin].getBin().getSummary()
                    << std::endl;
       }
     }

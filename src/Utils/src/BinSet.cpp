@@ -9,6 +9,10 @@
 #include "Logger.h"
 
 #include <algorithm>
+#include <cmath>
+#include <iterator>
+#include <map>
+#include <numeric>
 #include <string>
 #include <sstream>
 #include <stdexcept>
@@ -52,29 +56,67 @@ void BinSet::checkBinning() const{
     std::sort(names.begin(), names.end());
     return names;
   };
-  if( not _binList_.empty() ){
-    const auto expectedVariables = getVariableNames(_binList_.front());
-    for( const auto& bin : _binList_ ){
-      const auto variableNames = getVariableNames(bin);
-      auto duplicate = std::adjacent_find(variableNames.begin(), variableNames.end());
-      LogThrowIf(duplicate != variableNames.end(),
-                 "Duplicate variable in bin #" << bin.getIndex() << ": " << *duplicate);
-      LogThrowIf(variableNames != expectedVariables,
-                 "All bins must define the same variables. Bin #" << bin.getIndex()
-                 << " defines " << GenericToolbox::toString(variableNames)
-                 << "; expected " << GenericToolbox::toString(expectedVariables)
-                 << " as in bin #" << _binList_.front().getIndex() << ".");
+  if( _binList_.empty() ){ return; }
+  const auto expectedVariables = getVariableNames(_binList_.front());
+  for( const auto& bin : _binList_ ){
+    const auto variableNames = getVariableNames(bin);
+    auto duplicate = std::adjacent_find(variableNames.begin(), variableNames.end());
+    LogThrowIf(duplicate != variableNames.end(),
+               "Duplicate variable in bin #" << bin.getIndex() << ": " << *duplicate);
+    LogThrowIf(variableNames != expectedVariables,
+               "All bins must define the same variables. Bin #" << bin.getIndex()
+               << " defines " << GenericToolbox::toString(variableNames)
+               << "; expected " << GenericToolbox::toString(expectedVariables)
+               << " as in bin #" << _binList_.front().getIndex() << ".");
+  }
+  if( _binList_.size() < 2 ){ return; }
+
+  // Bins in distinct intervals on any disjoint axis cannot overlap.
+  // Group by those intervals before checking pairs on the remaining axes.
+  std::vector<std::vector<size_t>> groupKeys(_binList_.size());
+  for( const auto& name : expectedVariables ){
+    const auto& first = _binList_.front().getVarEdges(name);
+    std::map<std::pair<double, double>, std::vector<size_t>> intervals;
+    for( size_t i = 0; i < _binList_.size(); ++i ){
+      const auto& edge = _binList_[i].getVarEdges(name);
+      // Keep the original overlap check for mixed points and ranges.
+      if( edge.isConditionVar != first.isConditionVar or std::isnan(edge.min)
+          or std::isnan(edge.max) or edge.min > edge.max
+          or ((edge.min == edge.max) != edge.isConditionVar) ){
+        intervals.clear();
+        break;
+      }
+      intervals[{edge.min, edge.max}].emplace_back(i);
+    }
+    if( intervals.size() < 2 ){ continue; }
+
+    const auto overlaps = std::adjacent_find(intervals.begin(), intervals.end(), [](const auto& left_, const auto& right_){
+      return left_.first.second > right_.first.first or left_.first.first == right_.first.first;
+    });
+    if( overlaps != intervals.end() ){ continue; }
+
+    size_t intervalIndex{0};
+    for( const auto& [bounds, positions] : intervals ){
+      for( const auto position : positions ){ groupKeys[position].emplace_back(intervalIndex); }
+      ++intervalIndex;
     }
   }
 
-  bool hasErrors{false};
+  std::vector<size_t> positions(_binList_.size());
+  std::iota(positions.begin(), positions.end(), 0);
+  if( not groupKeys.front().empty() ){
+    std::stable_sort(positions.begin(), positions.end(),
+                     [&](size_t left_, size_t right_){ return groupKeys[left_] < groupKeys[right_]; });
+  }
 
-  for( size_t i = 0; i < _binList_.size(); i++ ){
-    for( size_t j = i + 1; j < _binList_.size(); j++ ){
-      if( _binList_[i].isOverlapping(_binList_[j]) ){
+  bool hasErrors{false};
+  for( auto left = positions.begin(); left != positions.end(); ++left ){
+    for( auto right = std::next(left);
+         right != positions.end() and groupKeys[*left] == groupKeys[*right]; ++right ){
+      if( _binList_[*left].isOverlapping(_binList_[*right]) ){
         LogError << "BIN OVERLAP DETECTED" << std::endl;
-        LogError << _binList_[i].getSummary() << std::endl;
-        LogError << _binList_[j].getSummary() << std::endl;
+        LogError << _binList_[*left].getSummary() << std::endl;
+        LogError << _binList_[*right].getSummary() << std::endl;
         hasErrors = true;
       }
     }

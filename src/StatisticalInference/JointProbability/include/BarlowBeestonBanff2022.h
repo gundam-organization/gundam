@@ -106,7 +106,7 @@ namespace JointProbability{
     double predVal = pred_;
 
     if( not muteZeroPredBinWarn and verboseLevel >= 0 and predVal == 0 and dataVal != 0 ){
-      LogError << samplePair_.model->getName() << "/" << samplePair_.model->getHistogram().getBinContextList()[bin_].bin.getSummary() << ": predicting 0 rate in this bin -> llh not defined / inf" << std::endl;
+      LogError << samplePair_.model->getName() << "/" << samplePair_.model->getHistogram().getBinContextList()[bin_].getBin().getSummary() << ": predicting 0 rate in this bin -> llh not defined / inf" << std::endl;
     }
 
     double mcuncert{0.0};
@@ -141,7 +141,7 @@ namespace JointProbability{
       if( throwIfInfLlh ){
         LogError << "The mcuncert is not finite " << mcuncert << std::endl;
         LogError << samplePair_.model->getName()
-                 << "/" << samplePair_.model->getHistogram().getBinContextList()[bin_].bin.getSummary()
+                 << "/" << samplePair_.model->getHistogram().getBinContextList()[bin_].getBin().getSummary()
                  << std::endl;
         LogError << " Bin number " << bin_
                  << " data is " << samplePair_.data->getHistogram().getBinContentList()[bin_].sumWeights
@@ -353,7 +353,7 @@ namespace JointProbability{
     nomHistErr.reserve( modelSample_.getHistogram().getNbBins() );
     for( auto [binContent, binContext] : modelSample_.getHistogram().loop() ){
       nomHistErr.emplace_back( binContent.sqrtSumSqWeights );
-      LogTraceIf(verboseLevel >= 2) << modelSample_.getName() << ": " << binContext.bin.getIndex() << " -> " << binContent.sumWeights << " / " << binContent.sqrtSumSqWeights << std::endl;
+      LogTraceIf(verboseLevel >= 2) << modelSample_.getName() << ": " << binContext.getBin().getIndex() << " -> " << binContent.sumWeights << " / " << binContent.sqrtSumSqWeights << std::endl;
     }
   }
   void BarlowBeestonBanff2022::printConfiguration() const{

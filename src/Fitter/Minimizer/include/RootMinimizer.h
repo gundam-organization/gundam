@@ -71,6 +71,7 @@ protected:
   void saveGradientSteps(TDirectory* saveDir_);
 
 private:
+  void updateFitParameterState();
   void updateFitParameterFixedStates();
 
   // Dump the Math::Minimizer table of parameter settings.  This is mostly
