@@ -35,6 +35,13 @@
 #include <TDirectory.h>
 #include <TGraph.h>
 
+#ifdef GUNDAM_HAS_RNTUPLE
+#include <ROOT/RNTuple.hxx>
+#include <ROOT/RNTupleReader.hxx>
+#include <TUUID.h>
+#include <filesystem>
+#endif
+
 #include <algorithm>
 #include <array>
 #include <cstring>
@@ -76,15 +83,57 @@ namespace {
     return out;
   }
 
-  void validateRootFileAndTreePath(
-      const RootFileAndTreePath& source_,
-      const std::string& sourceDescription_
-  ){
-    LogExitIf(
-        not GenericToolbox::doesTFileIsValid(source_.filePath, {source_.treePath}),
-        "Could not open " << sourceDescription_ << ": " << source_.filePath << " with TTree " << source_.treePath
-    );
-  }
+#ifdef GUNDAM_HAS_RNTUPLE
+  // Materialize once for all selection and fill threads. Keep the configured
+  // paths intact so a subsequent load can reopen the original inputs.
+  struct TemporaryTrees{
+    std::vector<std::filesystem::path> paths;
+
+    ~TemporaryTrees(){
+      for( const auto& path : paths ){
+        std::error_code error;
+        std::filesystem::remove(path, error);
+        if( error ){ LogWarning << "Could not remove " << path << ": " << error.message() << std::endl; }
+      }
+    }
+
+    void convert(const ROOT::RNTuple& ntuple_, std::string& inputPath_){
+      LogInfo << "Preparing temporary tree for RNTuple " << inputPath_ << std::endl;
+      auto reader = ROOT::RNTupleReader::Open(ntuple_);
+      const auto& entry = reader->GetModel().GetDefaultEntry();
+      const auto path = std::filesystem::temp_directory_path() / (std::string("gundam-") + TUUID().AsString() + ".root");
+      TFile output(path.c_str(), "CREATE");
+      LogThrowIf(output.IsZombie(), "Cannot create temporary file " << path);
+      paths.push_back(path);
+      TTree tree("events", "GUNDAM RNTuple input");
+      static const std::map<std::string, char> leafTypes{
+          {"bool", 'O'}, {"char", 'B'}, {"std::int8_t", 'B'}, {"std::uint8_t", 'b'},
+          {"std::int16_t", 'S'}, {"std::uint16_t", 's'}, {"std::int32_t", 'I'}, {"std::uint32_t", 'i'},
+          {"std::int64_t", 'L'}, {"std::uint64_t", 'l'}, {"float", 'F'}, {"double", 'D'}
+      };
+      const auto& descriptor = reader->GetDescriptor();
+      for( const auto& field : descriptor.GetFieldIterable(descriptor.GetFieldZero()) ){
+        const auto& name = field.GetFieldName();
+        const auto& type = field.GetTypeName();
+        const auto leaf = leafTypes.find(type);
+        if( leaf == leafTypes.end() ){
+          LogWarning << "Skipping unsupported RNTuple field " << name << " (" << type << ") in " << inputPath_ << std::endl;
+          continue;
+        }
+        auto* address = entry.GetPtr<void>(name).get();
+        auto* branch = tree.Branch(name.c_str(), address, (name + "/" + leaf->second).c_str());
+        LogThrowIf(not branch, "Cannot create branch for " << name << " in " << inputPath_);
+      }
+      LogThrowIf(tree.GetNbranches() == 0, "No supported scalar fields in " << inputPath_);
+      for( auto index : reader->GetEntryRange() ){
+        reader->LoadEntry(index);
+        LogThrowIf(tree.Fill() < 0, "Failed to write temporary tree " << path);
+      }
+      LogThrowIf(tree.Write() <= 0 or output.TestBit(TFile::kWriteError), "Failed to save temporary tree " << path);
+      inputPath_ = path.string() + ":events";
+    }
+  };
+#endif
 
   bool hasFormulaReferences(const std::string& formula_){
     return not FormulaUtils::extractFormulaReferenceNames(formula_).empty();
@@ -815,18 +864,30 @@ void DataDispenser::load(Propagator& propagator_){
     return;
   }
 
-  for( const auto& fileEntry : _parameters_.filePathList ){
+  _cache_.inputFiles = _parameters_.filePathList;
+#ifdef GUNDAM_HAS_RNTUPLE
+  TemporaryTrees temporaryTrees;
+#endif
+  auto prepareInput = [&](std::string& path_, const std::string& description_){
+    const auto source = resolveRootFileAndTreePath(path_, _parameters_.globalTreePath);
+    TDirectory::TContext context;
+    std::unique_ptr<TFile> file(TFile::Open(source.filePath.c_str(), "READ"));
+    LogExitIf(not GenericToolbox::doesTFileIsValid(file.get()), "Could not open " << description_ << ": " << source.filePath);
+    if( file->Get<TTree>(source.treePath.c_str()) ){ return; }
+#ifdef GUNDAM_HAS_RNTUPLE
+    std::unique_ptr<ROOT::RNTuple> ntuple(file->Get<ROOT::RNTuple>(source.treePath.c_str()));
+    if( ntuple ){
+      temporaryTrees.convert(*ntuple, path_);
+      return;
+    }
+#endif
+    LogExit("Could not open " << description_ << ": " << source.filePath << " with TTree " << source.treePath);
+  };
+  for( auto& fileEntry : _cache_.inputFiles ){
     if( not fileEntry.isEnabled ){ continue; }
-    validateRootFileAndTreePath(
-        resolveRootFileAndTreePath(fileEntry.path, _parameters_.globalTreePath),
-        "ROOT file"
-    );
-    for( const auto& friendEntry : fileEntry.friendList ){
-      if( not friendEntry.isEnabled ){ continue; }
-      validateRootFileAndTreePath(
-          resolveRootFileAndTreePath(friendEntry.path, _parameters_.globalTreePath),
-          "friend \"" + friendEntry.name + "\""
-      );
+    prepareInput(fileEntry.path, "ROOT file");
+    for( auto& friendEntry : fileEntry.friendList ){
+      if( friendEntry.isEnabled ){ prepareInput(friendEntry.path, "friend \"" + friendEntry.name + "\""); }
     }
   }
 
@@ -1610,7 +1671,7 @@ void DataDispenser::checkFileDescriptorLimit() const{
   if( getrlimit(RLIMIT_NOFILE, &fileLimit) != 0 or fileLimit.rlim_cur == RLIM_INFINITY ){ return; }
 
   size_t nbFilesPerReader{0};
-  for( const auto& fileEntry : _parameters_.filePathList ){
+  for( const auto& fileEntry : _cache_.inputFiles ){
     if( not fileEntry.isEnabled ){ continue; }
     std::set<std::string> files{resolveRootFileAndTreePath(fileEntry.path, _parameters_.globalTreePath).filePath};
     for( const auto& friendEntry : fileEntry.friendList ){
@@ -1661,7 +1722,7 @@ std::shared_ptr<TChain> DataDispenser::openChain(bool verbose_) const{
   LogInfoIf(verbose_) << "Opening ROOT files containing events..." << std::endl;
 
   auto treeChain = std::make_shared<DatasetTreeChain>();
-  for( const auto& fileEntry : _parameters_.filePathList ){
+  for( const auto& fileEntry : _cache_.inputFiles ){
     if( not fileEntry.isEnabled ){ continue; }
     const auto source = resolveRootFileAndTreePath(fileEntry.path, _parameters_.globalTreePath);
     if( verbose_ ){

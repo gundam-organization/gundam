@@ -91,6 +91,7 @@ struct DataDispenserParameters{
 };
 
 struct DataDispenserCache{
+  std::vector<DataDispenserParameters::FilePathEntry> inputFiles{};
   Propagator* propagatorPtr{nullptr};
 
   size_t totalNbEvents{0};
