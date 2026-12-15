@@ -7,7 +7,11 @@
 #include <TFile.h>
 
 #include <algorithm>
+#include <cstdlib>
 #include <utility>
+
+DatasetTreeChain::DatasetTreeChain()
+    : _useAutomaticTreeCache_(std::getenv("ROOT_TTREECACHE_SIZE") != nullptr) {}
 
 DatasetTreeChain::~DatasetTreeChain(){
   TChain::SetNotify(nullptr);
@@ -63,6 +67,9 @@ Long64_t DatasetTreeChain::LoadTree(Long64_t entry_){
     if( localEntry < 0 ){ return localEntry; }
     changedTree = previousTreeNumber != GetTreeNumber() or not _friendsLoaded_;
     if( changedTree ){
+      // ROOT's automatic read buffers multiply across trees and readers.
+      // Leave explicit ROOT_TTREECACHE_SIZE settings to ROOT.
+      if( not _useAutomaticTreeCache_ ){ GetTree()->SetCacheSize(0); }
       loadFriends();
       _friendsLoaded_ = true;
       // The main tree was positioned before its friends were attached. Set
@@ -125,6 +132,7 @@ void DatasetTreeChain::loadFriends(){
     LogThrowIf(tree == GetTree(), "The main tree cannot be its own friend: " << friendSource.name);
     LogThrowIf(tree->GetEntries() != GetTree()->GetEntries(),
                "Friend \"" << friendSource.name << "\" is not entry-aligned with its main tree in " << source.filePath);
+    if( not _useAutomaticTreeCache_ ){ tree->SetCacheSize(0); }
     LogThrowIf(GetTree()->AddFriend(tree, friendSource.name.c_str()) == nullptr,
                "Could not attach friend tree " << friendSource.name);
     _friendTreeList_.push_back(tree);
