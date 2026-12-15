@@ -3,6 +3,7 @@
 
 #include "DialBase.h"
 #include "DialInterface.h"
+#include "EventFormula.h"
 #include "ConfigUtils.h"
 
 #include <functional>
@@ -11,6 +12,8 @@
 #include <optional>
 #include <string>
 #include <vector>
+
+class DialCollection;
 
 // The collection holds an unbound graph. EventDialCache binds each node to
 // the ordinary dial selected for that event by DataDispenser.
@@ -25,16 +28,18 @@ public:
   struct NodeSettings {
     DialResponseSupervisor supervisor;
     std::vector<DialInputBuffer::ParameterReference::MirrorEdges> mirrorEdges;
+    std::shared_ptr<const EventFormula::Definition> eventFormula;
   };
   class NodeSettingsCache {
   public:
-    std::shared_ptr<const NodeSettings> get(
+    const NodeSettings* get(
         const DialInterface& interface_,
         const std::optional<DialInputBuffer::ParameterReference::MirrorEdges>& configuredMirrorEdges_,
-        size_t parameterInputCount_);
+        size_t parameterInputCount_,
+        const std::shared_ptr<const EventFormula::Definition>& eventFormula_);
   private:
     std::mutex _mutex_;
-    std::vector<std::shared_ptr<const NodeSettings>> _entries_;
+    std::vector<std::unique_ptr<const NodeSettings>> _entries_;
   };
   struct Node {
     std::string name;
@@ -46,7 +51,8 @@ public:
   };
   struct NodeBinding {
     std::shared_ptr<const DialBase> dial;
-    std::shared_ptr<const NodeSettings> settings;
+    const NodeSettings* settings{nullptr}; // owned by the shared graph definition
+    size_t firstEventValue{0};
   };
 
   CompositeDial(ConfigReader config_, const std::vector<std::string>& parameterNames_);
@@ -64,7 +70,9 @@ public:
   [[nodiscard]] bool isBound() const { return _isBound_; }
   [[nodiscard]] int getInputCount() const { return _inputCount_; }
   [[nodiscard]] const auto& getNodeBindings() const { return _nodeBindings_; }
-  void bind(const std::function<const DialInterface*(int)>& findInterface_);
+  [[nodiscard]] const double* getNodeEventValues(const NodeBinding& binding_) const;
+  void bind(const std::function<const DialInterface*(int)>& findInterface_, const Event* event_ = nullptr,
+            const std::function<const DialCollection&(int)>& findCollection_ = {});
 
 private:
   int _inputCount_{0};
@@ -77,6 +85,7 @@ private:
   };
   std::shared_ptr<Definition> _definition_{std::make_shared<Definition>()};
   std::vector<NodeBinding> _nodeBindings_;
+  std::vector<double> _eventValues_;
 };
 
 #endif

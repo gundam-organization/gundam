@@ -16,9 +16,14 @@ EventFormula::EventFormula(const DialBase* formula_, std::shared_ptr<const Defin
   LogThrowIf(formula->getInputCount() != _definition_->inputs.size(),
              "EventFormula: named input count mismatch");
   _eventValues_.reserve(_definition_->eventVariables.size());
-  for( const auto& name : _definition_->eventVariables ){
+  appendEventValues(_eventValues_, *_definition_, event_, mirrorEdges_);
+}
+void EventFormula::appendEventValues(std::vector<double>& values_, const Definition& definition_, const Event& event_,
+                                     const DialInputBuffer::ParameterReference::MirrorEdges& mirrorEdges_){
+  for( const auto& name : definition_.eventVariables ){
     const auto& variables = event_.getVariables();
-    LogThrowIf(variables.findVarIndex(name, false) < 0,
+    const auto index = variables.findVarIndex(name, false);
+    LogThrowIf(index < 0,
                "EventFormula: missing eventVariable \"" << name << "\" on event " << event_);
     double value = variables.fetchVariable(name).getVarAsDouble();
     if( not std::isnan(mirrorEdges_.minValue) ){
@@ -26,20 +31,25 @@ EventFormula::EventFormula(const DialBase* formula_, std::shared_ptr<const Defin
       if( value > mirrorEdges_.range ){ value = 2 * mirrorEdges_.range - value; }
       value += mirrorEdges_.minValue;
     }
-    _eventValues_.emplace_back(value);
+    values_.emplace_back(value);
   }
 }
 
-double EventFormula::evalResponse(const DialInputBuffer& input_) const {
+DialInputBuffer EventFormula::bindInputs(const Definition& definition_, const double* eventValues_,
+                                        const DialInputBuffer& input_){
   std::vector<double> values;
-  values.reserve(_definition_->inputs.size());
-  for( const auto& source : _definition_->inputs ){
-    values.emplace_back(source.eventIndex >= 0 ? _eventValues_[source.eventIndex]
+  values.reserve(definition_.inputs.size());
+  for( const auto& source : definition_.inputs ){
+    values.emplace_back(source.eventIndex >= 0 ? eventValues_[source.eventIndex]
                                              : input_.getInputBuffer().at(source.parameterIndex));
   }
   DialInputBuffer buffer;
   buffer.setInputValues(std::move(values));
-  return _formula_->evalResponse(buffer);
+  return buffer;
+}
+
+double EventFormula::evalResponse(const DialInputBuffer& input_) const {
+  return _formula_->evalResponse(bindInputs(*_definition_, _eventValues_.data(), input_));
 }
 
 std::string EventFormula::getSummary() const {

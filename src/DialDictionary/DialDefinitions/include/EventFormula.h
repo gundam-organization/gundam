@@ -29,6 +29,11 @@ public:
   [[nodiscard]] double evalResponse(const DialInputBuffer& input_) const override;
   [[nodiscard]] std::string getSummary() const override;
 
+  static void appendEventValues(std::vector<double>& values_, const Definition& definition_, const Event& event_,
+                                const DialInputBuffer::ParameterReference::MirrorEdges& mirrorEdges_);
+  [[nodiscard]] static DialInputBuffer bindInputs(const Definition& definition_, const double* eventValues_,
+                                                  const DialInputBuffer& input_);
+
 private:
   // Owned by the source DialCollection, like the input buffer and supervisor.
   const DialBase* _formula_;
