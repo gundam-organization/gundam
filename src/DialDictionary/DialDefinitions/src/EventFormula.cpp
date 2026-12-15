@@ -25,7 +25,7 @@ void EventFormula::appendEventValues(std::vector<double>& values_, const Definit
     const auto index = variables.findVarIndex(name, false);
     LogThrowIf(index < 0,
                "EventFormula: missing eventVariable \"" << name << "\" on event " << event_);
-    double value = variables.fetchVariable(name).getVarAsDouble();
+    double value = variables.getDouble(index);
     if( not std::isnan(mirrorEdges_.minValue) ){
       value = std::abs(std::fmod(value - mirrorEdges_.minValue, 2 * mirrorEdges_.range));
       if( value > mirrorEdges_.range ){ value = 2 * mirrorEdges_.range - value; }
