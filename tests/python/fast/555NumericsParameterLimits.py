@@ -49,7 +49,8 @@ def main():
 
     for mode in ('minimize', 'hesse'):
         run = subprocess.run([sys.executable, __file__, mode, str(path)],
-                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                             encoding='utf-8', errors='replace')
         assert 'Pre-fit parameter ' in run.stdout, run.stdout
         assert 'Post-fit parameters at their limits:' in run.stdout, run.stdout
         if mode == 'minimize':
