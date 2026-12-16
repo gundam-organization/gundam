@@ -43,6 +43,11 @@ if( ROOT_FOUND )
   # include directories. ROOT can bundle nlohmann headers with a different
   # ABI; each target must get its includes from its declared dependencies.
   get_property(gundamIncludeDirectories DIRECTORY PROPERTY INCLUDE_DIRECTORIES)
+  # ROOTUseFile resets the policies to CMake 3.10 before loading RootMacros.
+  # Keep Ninja's depfile path transformation enabled when available.
+  if(POLICY CMP0116)
+    set(CMAKE_POLICY_DEFAULT_CMP0116 NEW)
+  endif()
   include( ${ROOT_USE_FILE} )
   set_property(DIRECTORY PROPERTY INCLUDE_DIRECTORIES "${gundamIncludeDirectories}")
 
