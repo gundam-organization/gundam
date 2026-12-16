@@ -107,6 +107,45 @@ The latter has no valid effective-count parameterization for nonnegative MC
 weights. Negative/nonfinite inputs return infinity, with NaN derivatives.
 At (0,0,0), the prediction derivative is the one-sided fixed-sigma value 2.
 
+## MultiSampleLLH
+
+```yaml
+jointProbabilityConfig:
+  type: MultiSampleLLH
+```
+
+Implements the multi-sample effective likelihood L_MS of Arguelles, Schneider
+and Yuan, [arXiv:2612.17778](https://arxiv.org/abs/2612.17778). It extends the effective likelihood L_Eff of
+[arXiv:1901.04645](https://arxiv.org/abs/1901.04645) to bins filled by several
+MC components with different weights, for example a signal simulated with many
+events and a background simulated with few. L_Eff, and every likelihood that
+integrates the MC rate against a prior that does not depend on the data, prefers
+predictions in which the better simulated component is larger. L_MS integrates
+against the Jeffreys prior of the joint data and MC model, which removes that
+preference at leading order. For one MC component it is proportional to the
+Barlow-Beeston profile likelihood whenever the effective count does not depend
+on the fit parameters.
+
+For observation n, MC sum mu = sum(w) and sigma = sqrt(sum(w^2)), with effective
+count m = mu^2/sigma^2 and effective weight w = sigma^2/mu,
+
+    L_MS = Gamma(n+m+1/2) / (n! Gamma(m+1/2)) * w^n / (1+w)^(n+m).
+
+The objective is -2 ln L_MS + 2 ln Pois(n; n). The second term depends on the data
+only and makes the objective tend to the Poisson deviance as sigma -> 0. Unlike
+the deviances above, it can be slightly negative near mu = n. Like
+`BarlowBeestonLitePoisson`, it needs only the two histogram sums in each bin,
+needs no iteration, and uses the current MC uncertainty at every evaluation.
+
+`evaluate` returns the objective and its analytic partial derivatives with
+respect to mu and sigma. It agrees with 60-digit arithmetic to about 1e-15
+relative to n+mu for effective counts from 0.3 to 1e14. Gamma functions are
+evaluated with a Stirling series differenced between m+1/2 and m+1/2+n, so the
+MC correction keeps its relative precision when m is large. No call to
+`std::lgamma`, which is not thread safe, is made. Input conventions follow
+`BarlowBeestonLitePoisson`: (0,0,0) contributes zero; mu=0 with n>0 or sigma>0,
+and negative or nonfinite inputs, return infinity.
+
 ## Shared numerical helper
 
 `src/Utils/include/PoissonDeviance.h` is a numerical utility, not another configurable likelihood.
@@ -119,4 +158,4 @@ It handles n=0 and uses a series or log1p near mu=n so that subtracting almost
 equal numbers does not destroy the quadratic signal needed by Hesse and
 gradient checks. An overload accepts the residual (mu-n)/n separately when
 profiling would otherwise round away a small displacement. It is shared by
-the exact Barlow-Beeston solver and both lite likelihoods.
+the exact Barlow-Beeston solver, both lite likelihoods and `MultiSampleLLH`.

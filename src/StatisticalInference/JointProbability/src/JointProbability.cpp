@@ -13,6 +13,7 @@
 #include "BarlowBeestonBanff2020.h"
 #include "BarlowBeestonBanff2022.h"
 #include "BarlowBeestonBanff2022Sfgd.h"
+#include "MultiSampleLikelihood.h"
 
 #include "Logger.h"
 
@@ -93,6 +94,9 @@ namespace JointProbability{
         break;
       case JointProbabilityType::BarlowLLH_BANFF_OA2021_SFGD:
         out = std::make_unique<BarlowBeestonBanff2022Sfgd>();
+        break;
+      case JointProbabilityType::MultiSampleLLH:
+        out = std::make_unique<MultiSampleLikelihood>();
         break;
       default:
         LogThrow( "Unknown JointProbabilityType: " << type_.toString() );
