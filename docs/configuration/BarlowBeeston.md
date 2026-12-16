@@ -114,15 +114,14 @@ jointProbabilityConfig:
   type: MultiSampleLLH
 ```
 
-Implements the multi-sample effective likelihood L_MS of Arguelles, Schneider
-and Yuan, [arXiv:2612.17778](https://arxiv.org/abs/2612.17778). It extends the effective likelihood L_Eff of
-[arXiv:1901.04645](https://arxiv.org/abs/1901.04645) to bins filled by several
-MC components with different weights, for example a signal simulated with many
-events and a background simulated with few. L_Eff, and every likelihood that
-integrates the MC rate against a prior that does not depend on the data, prefers
-predictions in which the better simulated component is larger. L_MS integrates
-against the Jeffreys prior of the joint data and MC model, which removes that
-preference at leading order. For one MC component it is proportional to the
+Implements the multi-sample effective likelihood L_MS. It extends the effective
+likelihood L_Eff of [arXiv:1901.04645](https://arxiv.org/abs/1901.04645) to bins
+filled by several MC components with different weights, for example a signal
+simulated with many events and a background simulated with few. L_Eff, and every
+likelihood that integrates the MC rate against a prior that does not depend on
+the data, prefers predictions in which the better simulated component is larger.
+L_MS integrates against the Jeffreys prior of the joint data and MC model, which
+removes that preference at leading order. For one MC component it is proportional to the
 Barlow-Beeston profile likelihood whenever the effective count does not depend
 on the fit parameters.
 
@@ -131,19 +130,22 @@ count m = mu^2/sigma^2 and effective weight w = sigma^2/mu,
 
     L_MS = Gamma(n+m+1/2) / (n! Gamma(m+1/2)) * w^n / (1+w)^(n+m).
 
-The objective is -2 ln L_MS + 2 ln Pois(n; n). The second term depends on the data
-only and makes the objective tend to the Poisson deviance as sigma -> 0. Unlike
-the deviances above, it can be slightly negative near mu = n. Like
+The objective is -2 ln L_MS + 2 ln Pois(n; n). The second term depends on the
+data only and makes the objective tend to the Poisson deviance as sigma -> 0.
+Unlike the deviances above, it can be slightly negative near mu = n. Like
 `BarlowBeestonLitePoisson`, it needs only the two histogram sums in each bin,
 needs no iteration, and uses the current MC uncertainty at every evaluation.
+
+Reference: C. A. Arguelles, A. Schneider and T. Yuan,
+[arXiv:2612.17778](https://arxiv.org/abs/2612.17778).
 
 `evaluate` returns the objective and its analytic partial derivatives with
 respect to mu and sigma. For effective counts from 0.3 to 1e14 it agrees with
 60-digit arithmetic to about 1e-15 relative to n+mu where `long double` has
 extended precision (x86-64), and to about 1e-11 where it equals `double`
-(for example Apple silicon). The unit tests pass in both cases. Gamma functions are
-evaluated with a Stirling series differenced between m+1/2 and m+1/2+n, so the
-MC correction keeps its relative precision when m is large. No call to
+(for example Apple silicon). The unit tests pass in both cases. Gamma functions
+are evaluated with a Stirling series differenced between m+1/2 and m+1/2+n, so
+the MC correction keeps its relative precision when m is large. No call to
 `std::lgamma`, which is not thread safe, is made. Input conventions follow
 `BarlowBeestonLitePoisson`: (0,0,0) contributes zero; mu=0 with n>0 or sigma>0,
 and negative or nonfinite inputs, return infinity.

@@ -708,7 +708,7 @@ TEST(jointProbability, MultiSampleMatchesHighPrecisionReference) {
 
 // For a single MC template of c unweighted events scaled by s, L_MS divided by the
 // profile likelihood of Barlow and Beeston depends only on n and c (arXiv:2612.17778).
-// Varying the normalisation s must therefore change both objectives by the same amount.
+// Varying the normalization s must therefore change both objectives by the same amount.
 TEST(jointProbability, MultiSampleSingleTemplateMatchesBarlowBeestonProfile) {
     using MultiSample = JointProbability::MultiSampleLikelihood;
     using Exact = JointProbability::BarlowBeeston;
