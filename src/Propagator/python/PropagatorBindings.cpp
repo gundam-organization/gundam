@@ -15,6 +15,7 @@ void PythonInterface::bindPropagator(pybind11::module_& module){
     timings["dialUpdateSeconds"] = this_.getDialManager().getUpdateTimer().eval().count();
     timings["reweightSeconds"] = this_.reweightTimer.eval().count();
     timings["histogramFillSeconds"] = this_.refillHistogramTimer.eval().count();
+    timings["additiveResponseSeconds"] = this_.additiveResponseTimer.eval().count();
     return timings;
   }, "Return original CPU stage times in seconds, averaged over the last ten propagations.")
   .def("throwToyParameters", &Propagator::throwToyParameters, pybind11::call_guard<pybind11::gil_scoped_release>())

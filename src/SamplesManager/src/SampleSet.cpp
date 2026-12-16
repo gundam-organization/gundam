@@ -73,7 +73,7 @@ void SampleSet::initializeImpl() {
 }
 
 void SampleSet::clearEventLists(){
-  for( auto& sample : _sampleList_ ){ sample.getEventList().clear(); }
+  for( auto& sample : _sampleList_ ){ sample.clearEventList(); }
 }
 
 std::vector<std::string> SampleSet::fetchRequestedVariablesForIndexing() const{

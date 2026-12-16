@@ -1,6 +1,7 @@
 set( LIB_NAME GundamDialDictionary )
 
 set( SRCFILES
+    DialEngine/src/AdditiveResponseSource.cpp
     DialEngine/src/DialManager.cpp
     DialEngine/src/DialInputBuffer.cpp
     DialEngine/src/DialInterface.cpp

@@ -55,6 +55,8 @@ public:
   // core
   void configureBinningResponse(const ConfigReader& config_);
   void build(const ConfigReader& binningConfig_);
+  void copySnapshotFrom(const Histogram& source_);
+  void clearSnapshot(){ _isSnapshot_ = false; }
   void registerBinning(BinningManager& manager_);
   void bindBinning(const std::vector<std::string>& variableNames_);
   // Rebinning can reuse the previous bin when it still contains the event.
@@ -92,6 +94,7 @@ private:
   static void fillBinContent(const std::vector<EventContribution>& contributions_, BinContent& content_);
 
   BinContent _outsideBinContent_;
+  bool _isSnapshot_{false};
   std::vector<EventContribution> _outsideContributionList_;
   std::vector<ResponseWorker> _responseWorkers_;
   BinningResponse _binningResponse_;
