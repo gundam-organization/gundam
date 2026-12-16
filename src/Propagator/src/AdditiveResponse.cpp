@@ -95,7 +95,7 @@ void AdditiveResponse::prepare(ParametersManager &parameters_, const SampleSet &
     if( axes.empty() ){ std::iota(recoBins.begin(), recoBins.end(), 0); }
     for( std::size_t i = 0 ; not axes.empty() and i < bins.size() ; ++i ) {
       std::size_t slot{0};
-      const auto &bounds = bins[i].bin.getEdgesList();
+      const auto &bounds = bins[i].getBin().getEdgesList();
       LogThrowIf(bounds.size() != axes.size(), "Additive RF reco bin dimension mismatch for " << name);
       for( const auto &axis: axes ) {
         const auto interval = std::find_if(bounds.begin(), bounds.end(), [&](const auto &bound_){

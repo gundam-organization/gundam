@@ -18,6 +18,7 @@ public:
     std::string treePath;
   };
 
+  DatasetTreeChain();
   ~DatasetTreeChain() override;
   void addFile(const std::string& filePath_, const std::string& treePath_,
                Long64_t nbEntries_, std::vector<FriendTree> friends_, Long64_t nbEntriesToRead_ = -1);
@@ -45,6 +46,7 @@ private:
   std::vector<FileEntry> _fileEntryList_;
   std::map<std::string, std::unique_ptr<TFile>> _friendFileMap_;
   std::vector<TTree*> _friendTreeList_;
+  bool _useAutomaticTreeCache_{false};
   bool _friendsLoaded_{false};
   Long64_t _nbEntries_{0};
   Long64_t _nbPhysicalEntries_{0};

@@ -65,7 +65,8 @@ public:
   [[nodiscard]] bool hasHistogramSnapshot() const{ return _histogramSnapshot_.has_value(); }
 
   // core
-  void reserveEventMemory(size_t dataSetIndex_, size_t nEvents, const Event &eventBuffer_);
+  void reserveEventMemory(size_t dataSetIndex_, size_t nEvents, const Event &eventBuffer_,
+                          bool compactVariables_ = false);
   void shrinkEventList(size_t newTotalSize_);
   void clearEventList();
   void copyHistogramSnapshotFrom(const Sample& source_);

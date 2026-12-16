@@ -6,6 +6,9 @@
 
 #include "Logger.h"
 
+#include <algorithm>
+#include <cmath>
+#include <functional>
 #include <stdexcept>
 #include <sstream>
 
@@ -146,6 +149,37 @@ bool Bin::isInBin( const std::vector<double>& valuesList_) const{
 }
 bool Bin::isVariableSet( const std::string& variableName_) const{
   return GenericToolbox::findElementIndex(variableName_, _binEdgesList_, [](const Edges& e_){ return e_.varName; }) != -1;
+}
+std::size_t Bin::getMembershipHash() const{
+  std::size_t hash = std::hash<int>{}(_index_);
+  auto add = [&](std::size_t value_){
+    hash ^= value_ + 0x9e3779b9 + (hash << 6) + (hash >> 2);
+  };
+  auto hashBound = [](double value_){
+    return std::isnan(value_) ? std::size_t{0} : std::hash<double>{}(value_);
+  };
+  add(_includeLowerBoundVal_);
+  add(_includeHigherBoundVal_);
+  for( const auto& edge : _binEdgesList_ ){
+    add(std::hash<std::string>{}(edge.varName));
+    add(hashBound(edge.min));
+    add(hashBound(edge.max));
+  }
+  return hash;
+}
+bool Bin::hasSameMembership(const Bin& other_) const{
+  if( _index_ != other_._index_ or _includeLowerBoundVal_ != other_._includeLowerBoundVal_
+      or _includeHigherBoundVal_ != other_._includeHigherBoundVal_ ){ return false; }
+
+  auto sameBound = [](double left_, double right_){
+    return left_ == right_ or (std::isnan(left_) and std::isnan(right_));
+  };
+  return std::equal(_binEdgesList_.begin(), _binEdgesList_.end(),
+                    other_._binEdgesList_.begin(), other_._binEdgesList_.end(),
+                    [&](const Edges& left_, const Edges& right_){
+    return left_.varName == right_.varName
+        and sameBound(left_.min, right_.min) and sameBound(left_.max, right_.max);
+  });
 }
 bool Bin::isBetweenEdges( const std::string& variableName_, double value_) const {
   if( not this->isVariableSet(variableName_) ){

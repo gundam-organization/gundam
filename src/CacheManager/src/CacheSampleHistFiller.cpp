@@ -9,8 +9,8 @@
 void CacheSampleHistFiller::copyHistogram(const double* fSumHostPtr_, const double* fSum2HostPtr_){
 
   for( auto [binContent, binContext] : histPtr->loop() ){
-    binContent.sumWeights = fSumHostPtr_[cacheManagerIndexOffset + binContext.bin.getIndex()];
-    binContent.sqrtSumSqWeights = sqrt(fSum2HostPtr_[cacheManagerIndexOffset + binContext.bin.getIndex()]);
+    binContent.sumWeights = fSumHostPtr_[cacheManagerIndexOffset + binContext.getBin().getIndex()];
+    binContent.sqrtSumSqWeights = sqrt(fSum2HostPtr_[cacheManagerIndexOffset + binContext.getBin().getIndex()]);
   }
 }
 
@@ -19,15 +19,15 @@ bool CacheSampleHistFiller::validateHistogram(bool quiet,
                                               const double* fSum2HostPtr_) {
   bool ok{true};
   for( auto [binContent, binContext] : histPtr->loop() ){
-    double hSum = fSumHostPtr_[cacheManagerIndexOffset + binContext.bin.getIndex()];
-    double hErr = std::sqrt(fSum2HostPtr_[cacheManagerIndexOffset + binContext.bin.getIndex()]);
+    double hSum = fSumHostPtr_[cacheManagerIndexOffset + binContext.getBin().getIndex()];
+    double hErr = std::sqrt(fSum2HostPtr_[cacheManagerIndexOffset + binContext.getBin().getIndex()]);
 
     if (not GundamUtils::almostEqual(binContent.sumWeights,hSum)
         or not GundamUtils::almostEqual(binContent.sqrtSumSqWeights,hErr)) {
       double dSum = binContent.sumWeights - hSum;
       double dErr = binContent.sqrtSumSqWeights - hErr;
       if (not quiet) {
-        LogError << "Invalid bin[" << binContext.bin.getIndex()
+        LogError << "Invalid bin[" << binContext.getBin().getIndex()
                  << "+" << cacheManagerIndexOffset << "] --"
                  << " GPU: " << hSum << " +/- " << hErr
                  << " CPU: " << binContent.sumWeights

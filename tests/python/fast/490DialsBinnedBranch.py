@@ -34,7 +34,7 @@ def write_input(path):
     const bool legacy = mode == 0;
     TTree curves(legacy ? "legacy" : mode == 1 ? "curves" : mode == 2 ? "noIndex" : "flat", "curves");
     int kinematicBin = 999, split = 7;
-    double minEnu, maxEnu, minThetaMu = -.25, maxThetaMu = .75;
+    double minEnu, maxEnu, maxWideEnu, minThetaMu = -.25, maxThetaMu = .75;
     float numericFloat = .5;
     double array[2] = {0., 1.};
     TGraph* graph = nullptr;
@@ -42,6 +42,7 @@ def write_input(path):
     if (mode != 2) curves.Branch("kinematicBin", &kinematicBin, "kinematicBin/I");
     curves.Branch("minEnu", &minEnu, "minEnu/D");
     curves.Branch("maxEnu", &maxEnu, "maxEnu/D");
+    curves.Branch("maxWideEnu", &maxWideEnu, "maxWideEnu/D");
     curves.Branch("minThetaMu", &minThetaMu, "minThetaMu/D");
     curves.Branch("maxThetaMu", &maxThetaMu, "maxThetaMu/D");
     curves.Branch("numericFloat", &numericFloat, "numericFloat/F");
@@ -52,6 +53,7 @@ def write_input(path):
     for (int bin = 0; bin < 2; ++bin) {
       minEnu = bin + .125;
       maxEnu = bin + .875;
+      maxWideEnu = maxEnu + 1.;
       graph = new TGraph(4);
       TGraph splineKnots(4);
       for (int knot = 0; knot < 4; ++knot) {
@@ -161,6 +163,11 @@ def main():
         ({'binnedDialsPath': f'{path}:curves:response', 'binning': binning_definition(),
           'dialsBinningDefinition': tree_binning}, 'Specify either binning or dialsBinningDefinition'),
         ({'binnedDialsPath': f'{path}:curves:response', 'dialsBinningDefinition': []}, 'must be a non-empty list'),
+        ({'binnedDialsPath': f'{path}:curves:response',
+          'dialsBinningDefinition': [tree_binning[1]]}, 'BIN OVERLAP DETECTED'),
+        ({'binnedDialsPath': f'{path}:curves:response',
+          'dialsBinningDefinition': [dict(tree_binning[0], maxBranchValue='maxWideEnu'),
+                                    tree_binning[2]]}, 'BIN OVERLAP DETECTED'),
         ({'binnedDialsPath': f'{path}:curves:response', 'dialsBinningDefinition': {}}, 'must be a non-empty list'),
         ({'binnedDialsPath': f'{path}:curves:response', 'dialsBinningDefinition': [tree_binning[0]]*2}, 'Duplicate binning variable'),
         ({'binnedDialsPath': f'{path}:curves:response', 'dialsBinningDefinition': [

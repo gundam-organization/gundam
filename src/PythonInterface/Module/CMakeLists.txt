@@ -9,7 +9,17 @@ if(NOT Python3_FOUND)
 endif()
 
 set(pythonTarget "GUNDAM_python${pythonVersionTag}")
-Python3_add_library(${pythonTarget} MODULE WITH_SOABI ../src/PythonInterface.cpp)
+Python3_add_library(${pythonTarget} MODULE WITH_SOABI
+    ../src/PythonInterface.cpp
+    ../../Utils/python/UtilsBindings.cpp
+    ../../ParametersManager/python/ParametersManagerBindings.cpp
+    ../../SamplesManager/python/SamplesManagerBindings.cpp
+    ../../DialDictionary/python/DialDictionaryBindings.cpp
+    ../../Propagator/python/PropagatorBindings.cpp
+    ../../DatasetManager/python/DatasetManagerBindings.cpp
+    ../../StatisticalInference/python/StatisticalInferenceBindings.cpp
+    ../../Fitter/python/FitterBindings.cpp
+)
 target_link_libraries(${pythonTarget} PRIVATE pybind11::headers GundamFitter)
 # pybind11 can expose a prefix containing another nlohmann/json.hpp.
 # Set the selected JSON first on this target as well as on GundamUtils;

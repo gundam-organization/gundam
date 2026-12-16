@@ -236,7 +236,7 @@ void BinningResponse::evaluate(const VariableCollection& variables_, EvaluationB
 
 void BinningResponse::evaluateAbsolute(const VariableCollection& variables_, EvaluationBuffer& buffer_) const{
   for( size_t iVariable = 0 ; iVariable < _variableNames_.size() ; ++iVariable ){
-    double value = variables_.getVarList()[buffer_.variableIndices[iVariable]].getVarAsDouble();
+    double value = variables_.getDouble(buffer_.variableIndices[iVariable]);
     LogThrowIf(not std::isfinite(value), "Nonfinite binning variable: " << _variableNames_[iVariable]);
     buffer_.values[iVariable] = value;
   }
@@ -284,7 +284,7 @@ void BinningResponse::evaluateAbsolute(const VariableCollection& variables_, Eva
 
 void BinningResponse::evaluateRelative(const VariableCollection& variables_, EvaluationBuffer& buffer_) const{
   for( size_t iVariable = 0 ; iVariable < _variableNames_.size() ; ++iVariable ){
-    double value = variables_.getVarList()[buffer_.variableIndices[iVariable]].getVarAsDouble();
+    double value = variables_.getDouble(buffer_.variableIndices[iVariable]);
     LogThrowIf(not std::isfinite(value), "Nonfinite binning variable: " << _variableNames_[iVariable]);
     buffer_.values[iVariable] = value;
   }

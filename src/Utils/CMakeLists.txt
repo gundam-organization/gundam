@@ -2,6 +2,7 @@ set(SRCFILES
     ${CMAKE_CURRENT_SOURCE_DIR}/src/GundamGlobals.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/BinSet.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/Bin.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/BinningManager.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/GundamGreetings.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/ConfigUtils.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/FormulaUtils.cpp
@@ -17,6 +18,7 @@ set(HEADERS
     ${CMAKE_CURRENT_SOURCE_DIR}/include/CalculateMonotonicSpline.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/CalculateUniformSpline.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/Bin.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/BinningManager.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/BinSet.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/GundamGlobals.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/GundamGreetings.h

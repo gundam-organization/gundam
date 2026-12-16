@@ -73,8 +73,9 @@ protected:
   // multi-thread
   void eventSelectionFunction(int iThread_);
 
-  void runEventFillThreads(int iThread_);
-  void loadEvent(int iThread_);
+  class BinningLookup;
+  void runEventFillThreads(int iThread_, const std::vector<BinningLookup>& binnings_);
+  void loadEvent(int iThread_, const std::vector<BinningLookup>& binnings_);
 
   std::vector<ThreadSharedData> threadSharedDataList{};
 
