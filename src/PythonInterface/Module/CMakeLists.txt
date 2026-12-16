@@ -34,6 +34,9 @@ set_target_properties(${pythonTarget} PROPERTIES
     LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/.."
     CXX_VISIBILITY_PRESET hidden
     VISIBILITY_INLINES_HIDDEN ON)
+if(NOT TARGET GUNDAM)
+  add_custom_target(GUNDAM)
+endif()
 add_dependencies(GUNDAM ${pythonTarget})
 install(TARGETS ${pythonTarget} DESTINATION lib)
 list(APPEND pythonBuiltVersions "${pythonVersion}")
