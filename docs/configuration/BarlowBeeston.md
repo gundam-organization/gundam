@@ -138,8 +138,10 @@ the deviances above, it can be slightly negative near mu = n. Like
 needs no iteration, and uses the current MC uncertainty at every evaluation.
 
 `evaluate` returns the objective and its analytic partial derivatives with
-respect to mu and sigma. It agrees with 60-digit arithmetic to about 1e-15
-relative to n+mu for effective counts from 0.3 to 1e14. Gamma functions are
+respect to mu and sigma. For effective counts from 0.3 to 1e14 it agrees with
+60-digit arithmetic to about 1e-15 relative to n+mu where `long double` has
+extended precision (x86-64), and to about 1e-11 where it equals `double`
+(for example Apple silicon). The unit tests pass in both cases. Gamma functions are
 evaluated with a Stirling series differenced between m+1/2 and m+1/2+n, so the
 MC correction keeps its relative precision when m is large. No call to
 `std::lgamma`, which is not thread safe, is made. Input conventions follow

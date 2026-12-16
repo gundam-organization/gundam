@@ -64,24 +64,28 @@ namespace JointProbability {
                 double(-2 * sigma * residual * residual / (mu * mu))};
       }
 
+      // Logarithms of m and 1+w from logarithms of the inputs, so that an underflow of m
+      // or an overflow of w (possible with negative event weights) stays finite.
+      const long double logM = 2 * (std::log(mu) - std::log(sigma));
+      const long double log1pW = std::isinf(w) ? 2 * std::log(sigma) - std::log(mu) : std::log1p(w);
       const long double z = m + .5L;
       const long double x = n / z;
       long double G, E;
       if( z >= stirlingThreshold ) {
         // Stirling series for lnGamma and digamma, differenced between z+n and z.
         const long double logGammaRemainder = stirlingRemainderDifference(z, x);
-        const long double digammaRemainder = digammaRemainderDifference(z, x);
+        const long double scaledDigammaRemainder = scaledDigammaRemainderDifference(z, x, m);
         G = z * xLog1pMinusX(x) - .5L * std::log1p(x) + logGammaRemainder + n * std::log1p(.5L / m);
         E = mu * (-w / (1 + w) - log1pOverXMinusOne(w)) + n * w / (1 + w)
-            + n * log1pOverXMinusOne(x) - .5L * std::log1p(x) + m * digammaRemainder;
+            + n * log1pOverXMinusOne(x) - .5L * std::log1p(x) + scaledDigammaRemainder;
       }
       else {
-        G = logGamma(z + n) - logGamma(z) - n * std::log(m);
-        E = (mu - n) / (1 + w) - m * std::log1p(w) + m * (digamma(z + n) - digamma(z));
+        G = logGamma(z + n) - logGamma(z) - n * logM;
+        E = (mu - n) / (1 + w) - m * log1pW + m * (digamma(z + n) - digamma(z));
       }
 
       const long double halfValue = GundamUtils::halfPoissonDeviance(n, mu)
-                                    + mu * log1pOverXMinusOne(w) + n * std::log1p(w) - G;
+                                    + mu * log1pOverXMinusOne(w) + n * log1pW - G;
       return {double(2 * halfValue),
               double(2 / mu * ((mu - n) / (1 + w) - 2 * E)),
               double(4 * E / sigma)};
@@ -155,10 +159,16 @@ namespace JointProbability {
       return out;
     }
 
-    // digammaAsymptoticRemainder(z+n) - digammaAsymptoticRemainder(z).
-    static long double digammaRemainderDifference(long double z_, long double x_) {
-      long double out = -.5L * powerDifference(z_, x_, 1);
-      for( int k = 0; k < 6; ++k ) out += digammaSeries[k] * powerDifference(z_, x_, 2 * k + 2);
+    // m * [digammaAsymptoticRemainder(z+n) - digammaAsymptoticRemainder(z)]. Each term
+    // c * [(z+n)^-p - z^-p] is formed as c * (m/z) * z^-(p-1) * expm1(-p log1p(x)), so that
+    // the factor m enters before the small powers of z and nothing underflows.
+    static long double scaledDigammaRemainderDifference(long double z_, long double x_, long double m_) {
+      const long double scale = m_ / z_;
+      long double out = -.5L * scale * std::expm1(-std::log1p(x_));
+      for( int k = 0; k < 6; ++k ) {
+        const int p = 2 * k + 2;
+        out += digammaSeries[k] * scale * std::pow(z_, -(p - 1)) * std::expm1(-p * std::log1p(x_));
+      }
       return out;
     }
 
@@ -180,6 +190,7 @@ namespace JointProbability {
 
     // log1p(y)/y - 1 = -y * (1/2 - y/3 + y^2/4 - ...), equal to -y/2 for small y.
     static long double log1pOverXMinusOne(long double y_) {
+      if( std::isinf(y_) ) return -1;
       if( std::abs(y_) >= .01L ) return std::log1p(y_) / y_ - 1;
       long double series = 0;
       for( int k = 20; k >= 1; --k ) series = 1.L / (k + 1) - y_ * series;
