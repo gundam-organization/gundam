@@ -108,6 +108,7 @@ public:
   // Misc
   std::vector<std::string> fetchListOfVarToPlot(bool isData_ = false) const;
   std::vector<std::string> fetchListOfSplitVarNames() const;
+  [[nodiscard]] bool requiresDataEvents() const;
 
   void defineHistogramHolders();
 

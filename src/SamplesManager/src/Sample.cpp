@@ -10,7 +10,9 @@
 #include "GenericToolbox.Thread.h"
 #include "GenericToolbox.Loops.h"
 
+#include <algorithm>
 #include <string>
+#include <utility>
 
 
 void Sample::prepareConfig(ConfigReader &config_){
@@ -79,16 +81,29 @@ bool Sample::isDatasetValid(const std::string& datasetName_) const {
   );
 }
 double Sample::getSumWeights() const{
+  if( _histogramSnapshot_ ){ return _histogramSnapshot_->sumWeights; }
   double output = std::accumulate(_eventList_.begin(), _eventList_.end(), double(0.),
                                   [](double sum_, const Event& ev_){ return sum_ + ev_.getEventWeight(); });
   return output;
 }
 size_t Sample::getNbBinnedEvents() const{
+  if( _histogramSnapshot_ ){ return _histogramSnapshot_->binnedEvents; }
   return std::accumulate(
       _eventList_.begin(), _eventList_.end(), size_t(0.),
       []( size_t sum_, const Event &ev_ ){
         return sum_ + (ev_.getIndices().bin != -1);
       });
+}
+void Sample::clearEventList(){
+  _eventList_.clear();
+  _histogramSnapshot_.reset();
+  _histogram_.clearSnapshot();
+}
+void Sample::copyHistogramSnapshotFrom(const Sample& source_){
+  LogThrowIf(not _eventList_.empty() or _histogram_.getNbBins() != source_._histogram_.getNbBins(),
+             "Cannot take the histogram snapshot for sample " << getName());
+  _histogram_.copySnapshotFrom(source_._histogram_);
+  _histogramSnapshot_ = HistogramSnapshot{source_.getNbBinnedEvents(), source_.getSumWeights()};
 }
 
 void Sample::reserveEventMemory(size_t dataSetIndex_, size_t nEvents, const Event &eventBuffer_,
@@ -156,6 +171,14 @@ std::ostream& operator <<( std::ostream& o, const Sample& this_ ){
   o << this_.getSummary(); return o;
 }
 
+std::shared_ptr<std::function<void()>> Sample::addBinningUpdateListener(std::function<void()> listener_){
+  auto listener = std::make_shared<std::function<void()>>(std::move(listener_));
+  _binningUpdateListeners_.erase(std::remove_if(_binningUpdateListeners_.begin(), _binningUpdateListeners_.end(),
+      [](const auto& entry_){ return entry_.expired(); }), _binningUpdateListeners_.end());
+  _binningUpdateListeners_.emplace_back(listener);
+  return listener;
+}
+
 void Sample::updateEventBinning(){
   LogThrowIf(not _useDynamicBinning_, "Dynamic binning is disabled for sample \"" << _name_ << "\".");
 
@@ -165,6 +188,14 @@ void Sample::updateEventBinning(){
 }
 
 void Sample::updateEventBinning(GenericToolbox::ParallelWorker& threadPool_){
+  // Notify before changing any state, so failed updates also invalidate observers.
+  for( auto it = _binningUpdateListeners_.begin(); it != _binningUpdateListeners_.end(); ){
+    if( auto listener = it->lock() ){
+      (*listener)();
+      ++it;
+    }
+    else{ it = _binningUpdateListeners_.erase(it); }
+  }
   LogThrowIf(not _useDynamicBinning_, "Dynamic binning is disabled for sample \"" << _name_ << "\".");
   if( _eventList_.empty() ){
     this->indexEventInHistogramBin();

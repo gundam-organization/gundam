@@ -18,6 +18,7 @@ Python3_add_library(${pythonTarget} MODULE WITH_SOABI
     ../../Propagator/python/PropagatorBindings.cpp
     ../../DatasetManager/python/DatasetManagerBindings.cpp
     ../../StatisticalInference/python/StatisticalInferenceBindings.cpp
+    ../../Backends/python/BackendsBindings.cpp
     ../../Fitter/python/FitterBindings.cpp
 )
 target_link_libraries(${pythonTarget} PRIVATE pybind11::headers GundamFitter)

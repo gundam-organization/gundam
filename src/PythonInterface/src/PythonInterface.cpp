@@ -90,5 +90,6 @@ PYBIND11_MODULE(GUNDAM, module) {
   PythonInterface::bindPropagator(module);
   PythonInterface::bindDatasetManager(module);
   PythonInterface::bindStatisticalInference(module);
+  PythonInterface::bindBackends(module);
   PythonInterface::bindFitter(module);
 }

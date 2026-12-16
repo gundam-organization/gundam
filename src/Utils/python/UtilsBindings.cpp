@@ -5,7 +5,13 @@
 #include "GundamOutputManager.h"
 #include "OpaqueVectors.h"
 #include "GenericToolbox.Root.h"
+#ifdef GUNDAM_USING_BACKENDS
+#include "BackendFactory.h"
+#endif
+
+#include "GenericToolbox.String.h"
 #include "GenericToolbox.Utils.h"
+#include "Logger.h"
 
 #include <pybind11/stl.h>
 #include <pybind11/functional.h>
@@ -47,6 +53,33 @@ void PythonInterface::bindUtils(pybind11::module_& module){
   .def("override", pybind11::overload_cast<const std::string&>(&ConfigUtils::ConfigBuilder::override))
   .def("override", pybind11::overload_cast<const std::vector<std::string>&>(&ConfigUtils::ConfigBuilder::override))
   .def("override", pybind11::overload_cast<const JsonType&>(&ConfigUtils::ConfigBuilder::override))
+#ifdef GUNDAM_USING_BACKENDS
+  .def("setBackendOverride", [](ConfigUtils::ConfigBuilder& builder_, const std::string& backend_){
+    LogThrowIf(not Backends::isBackendAvailable(backend_), "Unavailable backend: " << backend_);
+    auto& config = builder_.getConfig()["fitterEngineConfig"]["likelihoodInterfaceConfig"]["backendManagerConfig"];
+    config["isEnabled"] = true;
+    for( const auto& name : Backends::getCompiledBackendNames() ){
+      if( backend_ == name or backend_ == GenericToolbox::toLowerCase(name) ){
+        config["useBackend"] = name;
+        break;
+      }
+    }
+    config.erase("type");
+  }, pybind11::arg("backend"), "Select the backend for fitter initialization, preserving configured backend options.")
+#endif
+  .def("setAnalyticGradientOverride", [](ConfigUtils::ConfigBuilder& builder_, bool enabled_){
+    auto& fitterConfig = builder_.getConfig()["fitterEngineConfig"];
+    if( fitterConfig.contains("mcmcConfig") ){
+      if( not fitterConfig.contains("minimizerConfig") ){
+        fitterConfig["mcmcConfig"]["useAnalyticGradient"] = enabled_;
+        return;
+      }
+      if( fitterConfig.at("minimizerConfig") == fitterConfig.at("mcmcConfig") ){
+        fitterConfig.erase("mcmcConfig");
+      }
+    }
+    fitterConfig["minimizerConfig"]["useAnalyticGradient"] = enabled_;
+  }, pybind11::arg("enabled"), "Override the fitter minimizer's use of the analytic gradient.")
   .def("toString", &ConfigUtils::ConfigBuilder::toString)
   .def("exportToJsonFile", &ConfigUtils::ConfigBuilder::exportToJsonFile)
   ;

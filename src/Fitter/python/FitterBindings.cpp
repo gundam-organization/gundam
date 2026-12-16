@@ -41,6 +41,16 @@ void PythonInterface::bindFitter(pybind11::module_& module){
     }
     return this_.evalFit(parArray_.data());
   }, pybind11::arg("parArray"))
+  .def("evalFitGradientAt", [](MinimizerBase& this_, const std::vector<double>& parameters_){
+    if( parameters_.size() != this_.getMinimizerFitParameterPtr().size() ){
+      throw pybind11::value_error("Gradient point dimension does not match the fit parameter count.");
+    }
+    std::vector<double> gradient(parameters_.size());
+    this_.evalFitGradientAt(parameters_.data(), gradient.data());
+    return gradient;
+  }, pybind11::arg("parameters"))
+  .def("evalFitGradient", &MinimizerBase::evalFitGradient)
+  .def("getGradient", &MinimizerBase::getGradient, pybind11::return_value_policy::reference_internal)
   .def("getMinimizerFitParameterList", pybind11::overload_cast<>(&MinimizerBase::getMinimizerFitParameterPtr),
        pybind11::return_value_policy::reference_internal)
   ;
@@ -50,6 +60,8 @@ void PythonInterface::bindFitter(pybind11::module_& module){
   .def("getNbFunctionCalls", &RootMinimizer::getNbFunctionCalls)
   .def("getEdm", &RootMinimizer::getEdm)
   .def("updateFitParameterSettings", &RootMinimizer::updateFitParameterSettings)
+  .def("isUsingAnalyticGradient", &RootMinimizer::isUsingAnalyticGradient)
+  .def("getNbGradientCalls", &RootMinimizer::getNbGradientCalls)
   .def("hasConverged", &RootMinimizer::hasConverged)
   .def("isMinimizeDone", &RootMinimizer::isMinimizeDone)
   .def("throwPostfitParameters", &RootMinimizer::throwPostfitParameters)
@@ -79,5 +91,9 @@ void PythonInterface::bindFitter(pybind11::module_& module){
   .def("getParameterScanner", pybind11::overload_cast<>(&FitterEngine::getParameterScanner), pybind11::return_value_policy::reference)
   .def("getTFilePath", &FitterEngine::getTFilePath)
   .def("evaluateLikelihood", &FitterEngine::evaluateLikelihood)
+  .def("evalGradient", &FitterEngine::evalGradient, pybind11::arg("gradient"))
+#ifdef GUNDAM_USING_BACKENDS
+  .def("getBackendsManager", pybind11::overload_cast<>(&FitterEngine::getBackendsManager), pybind11::return_value_policy::reference_internal)
+#endif
   ;
 }

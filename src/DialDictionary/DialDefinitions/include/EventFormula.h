@@ -26,6 +26,8 @@ public:
                const Event& event_, const DialInputBuffer::ParameterReference::MirrorEdges& mirrorEdges_);
   [[nodiscard]] std::unique_ptr<DialBase> clone() const override { return std::make_unique<EventFormula>(*this); }
   [[nodiscard]] std::string getDialTypeName() const override { return "EventFormula"; }
+  [[nodiscard]] bool hasAnalyticGradient() const override;
+  [[nodiscard]] double evalGradient(const DialInputBuffer& input_, int iInput_) const override;
   [[nodiscard]] double evalResponse(const DialInputBuffer& input_) const override;
   [[nodiscard]] std::string getSummary() const override;
   [[nodiscard]] const DialBase* getFormula() const{ return _formula_; }
@@ -38,6 +40,8 @@ public:
                                 const DialInputBuffer::ParameterReference::MirrorEdges& mirrorEdges_);
   [[nodiscard]] static DialInputBuffer bindInputs(const Definition& definition_, const double* eventValues_,
                                                   const DialInputBuffer& input_);
+  [[nodiscard]] static double evalParameterGradient(const DialBase& formula_, const Definition& definition_,
+                                                      const DialInputBuffer& boundInput_, int parameterIndex_);
 
 private:
   // Owned by the source DialCollection, like the input buffer and supervisor.

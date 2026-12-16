@@ -35,17 +35,31 @@
 #include <TDirectory.h>
 #include <TGraph.h>
 
+#ifdef GUNDAM_HAS_RNTUPLE
+#include <ROOT/RNTuple.hxx>
+#include <ROOT/RNTupleReader.hxx>
+#include <TUUID.h>
+#include <filesystem>
+#endif
+
 #include <algorithm>
 #include <array>
 #include <cstring>
 #include <cstdlib>
 #include <exception>
+#include <algorithm>
+#include <chrono>
+#include <fstream>
+#include <future>
+#include <limits>
+#include <stdexcept>
 #include <unordered_map>
 #include <map>
 #include <set>
 #include <string>
 #include <vector>
 #include <sstream>
+#include <sys/stat.h>
 
 #if defined(__unix__) || defined(__APPLE__)
 #include <dirent.h>
@@ -76,15 +90,57 @@ namespace {
     return out;
   }
 
-  void validateRootFileAndTreePath(
-      const RootFileAndTreePath& source_,
-      const std::string& sourceDescription_
-  ){
-    LogExitIf(
-        not GenericToolbox::doesTFileIsValid(source_.filePath, {source_.treePath}),
-        "Could not open " << sourceDescription_ << ": " << source_.filePath << " with TTree " << source_.treePath
-    );
-  }
+#ifdef GUNDAM_HAS_RNTUPLE
+  // Materialize once for all selection and fill threads. Keep the configured
+  // paths intact so a subsequent load can reopen the original inputs.
+  struct TemporaryTrees{
+    std::vector<std::filesystem::path> paths;
+
+    ~TemporaryTrees(){
+      for( const auto& path : paths ){
+        std::error_code error;
+        std::filesystem::remove(path, error);
+        if( error ){ LogWarning << "Could not remove " << path << ": " << error.message() << std::endl; }
+      }
+    }
+
+    void convert(const ROOT::RNTuple& ntuple_, std::string& inputPath_){
+      LogInfo << "Preparing temporary tree for RNTuple " << inputPath_ << std::endl;
+      auto reader = ROOT::RNTupleReader::Open(ntuple_);
+      const auto& entry = reader->GetModel().GetDefaultEntry();
+      const auto path = std::filesystem::temp_directory_path() / (std::string("gundam-") + TUUID().AsString() + ".root");
+      TFile output(path.c_str(), "CREATE");
+      LogThrowIf(output.IsZombie(), "Cannot create temporary file " << path);
+      paths.push_back(path);
+      TTree tree("events", "GUNDAM RNTuple input");
+      static const std::map<std::string, char> leafTypes{
+          {"bool", 'O'}, {"char", 'B'}, {"std::int8_t", 'B'}, {"std::uint8_t", 'b'},
+          {"std::int16_t", 'S'}, {"std::uint16_t", 's'}, {"std::int32_t", 'I'}, {"std::uint32_t", 'i'},
+          {"std::int64_t", 'L'}, {"std::uint64_t", 'l'}, {"float", 'F'}, {"double", 'D'}
+      };
+      const auto& descriptor = reader->GetDescriptor();
+      for( const auto& field : descriptor.GetFieldIterable(descriptor.GetFieldZero()) ){
+        const auto& name = field.GetFieldName();
+        const auto& type = field.GetTypeName();
+        const auto leaf = leafTypes.find(type);
+        if( leaf == leafTypes.end() ){
+          LogWarning << "Skipping unsupported RNTuple field " << name << " (" << type << ") in " << inputPath_ << std::endl;
+          continue;
+        }
+        auto* address = entry.GetPtr<void>(name).get();
+        auto* branch = tree.Branch(name.c_str(), address, (name + "/" + leaf->second).c_str());
+        LogThrowIf(not branch, "Cannot create branch for " << name << " in " << inputPath_);
+      }
+      LogThrowIf(tree.GetNbranches() == 0, "No supported scalar fields in " << inputPath_);
+      for( auto index : reader->GetEntryRange() ){
+        reader->LoadEntry(index);
+        LogThrowIf(tree.Fill() < 0, "Failed to write temporary tree " << path);
+      }
+      LogThrowIf(tree.Write() <= 0 or output.TestBit(TFile::kWriteError), "Failed to save temporary tree " << path);
+      inputPath_ = path.string() + ":events";
+    }
+  };
+#endif
 
   bool hasFormulaReferences(const std::string& formula_){
     return not FormulaUtils::extractFormulaReferenceNames(formula_).empty();
@@ -786,6 +842,7 @@ void DataDispenser::load(Propagator& propagator_){
   LogExitIf(not propagator_.isInitialized(), "Can't load while propagator_ is not initialized.");
 
   _cache_.clear();
+  _nbThreadsForLoad_ = 0;
   _cache_.propagatorPtr = &propagator_;
 
   if( not _parameters_.overridePropagatorConfig.empty() ){
@@ -815,21 +872,34 @@ void DataDispenser::load(Propagator& propagator_){
     return;
   }
 
-  for( const auto& fileEntry : _parameters_.filePathList ){
+  _cache_.inputFiles = _parameters_.filePathList;
+#ifdef GUNDAM_HAS_RNTUPLE
+  TemporaryTrees temporaryTrees;
+#endif
+  auto prepareInput = [&](std::string& path_, const std::string& description_){
+    const auto source = resolveRootFileAndTreePath(path_, _parameters_.globalTreePath);
+    TDirectory::TContext context;
+    std::unique_ptr<TFile> file(TFile::Open(source.filePath.c_str(), "READ"));
+    LogExitIf(not GenericToolbox::doesTFileIsValid(file.get()), "Could not open " << description_ << ": " << source.filePath);
+    if( file->Get<TTree>(source.treePath.c_str()) ){ return; }
+#ifdef GUNDAM_HAS_RNTUPLE
+    std::unique_ptr<ROOT::RNTuple> ntuple(file->Get<ROOT::RNTuple>(source.treePath.c_str()));
+    if( ntuple ){
+      temporaryTrees.convert(*ntuple, path_);
+      return;
+    }
+#endif
+    LogExit("Could not open " << description_ << ": " << source.filePath << " with TTree " << source.treePath);
+  };
+  for( auto& fileEntry : _cache_.inputFiles ){
     if( not fileEntry.isEnabled ){ continue; }
-    validateRootFileAndTreePath(
-        resolveRootFileAndTreePath(fileEntry.path, _parameters_.globalTreePath),
-        "ROOT file"
-    );
-    for( const auto& friendEntry : fileEntry.friendList ){
-      if( not friendEntry.isEnabled ){ continue; }
-      validateRootFileAndTreePath(
-          resolveRootFileAndTreePath(friendEntry.path, _parameters_.globalTreePath),
-          "friend \"" + friendEntry.name + "\""
-      );
+    prepareInput(fileEntry.path, "ROOT file");
+    for( auto& friendEntry : fileEntry.friendList ){
+      if( friendEntry.isEnabled ){ prepareInput(friendEntry.path, "friend \"" + friendEntry.name + "\""); }
     }
   }
 
+  this->selectLoadThreadCount();
   this->checkFileDescriptorLimit();
   this->parseStringParameters();
   this->fetchRequestedLeaves();
@@ -1071,6 +1141,10 @@ void DataDispenser::fetchRequestedLeaves(){
         LogInfo << "Sample \"" << sample.getName() << "\" weight formula: \"" << sampleWeightFormulaStr << "\"" << std::endl;
       }
     }
+    const auto& additiveResponse = _cache_.propagatorPtr->getAdditiveResponse();
+    for( const auto* sample : _cache_.samplesToFillList ){
+      GenericToolbox::mergeInVector(varForIndexingListBuffer, additiveResponse.getBinningVariables(sample->getIndex()), false);
+    }
     LogInfo << "Samples variable request for indexing: " << GenericToolbox::toString(varForIndexingListBuffer) << std::endl;
     for( auto &var: varForIndexingListBuffer ){
       std::set<std::string> variableDictStack;
@@ -1240,6 +1314,8 @@ void DataDispenser::preAllocateMemory(){
     LogInfo << "Created "  << nTotalSlots << " slots (" << _cache_.totalNbEvents << " per set) for event-by-event dials:" << std::endl;
   }
 
+  // Only the event slots must stay at stable addresses while workers fill them.
+  // Dial lists are allocated after selection, with their actual number of dials.
   _cache_.propagatorPtr->getEventDialCache().allocateCacheEntries(_cache_.totalNbEvents, 0);
 }
 class DataDispenser::BinningLookup{
@@ -1608,13 +1684,192 @@ void DataDispenser::loadFromHistContent(){
   fHist->Close();
 }
 
+void DataDispenser::selectLoadThreadCount(){
+  const int maxThreads = getNbParallelCpu();
+  if( maxThreads <= 2 ){
+    _nbThreadsForLoad_ = maxThreads;
+    LogInfo << "Using " << maxThreads << " reader(s) for event selection and loading; skipping raw I/O probe"
+            << " (at most two readers allowed)." << std::endl;
+    return;
+  }
+  if( _owner_->isDevSingleThreadEventSelection() and _owner_->isDevSingleThreadEventLoaderAndIndexer() ){
+    return;
+  }
+
+  // TODO: disable this test?
+  return;
+
+  // File metadata is sufficient for small inputs; do not read payload data just
+  // to decide how to read it. Include enabled friends and count each file once.
+  constexpr Long64_t probeSizeThreshold{500LL * 1000 * 1000}; // 500 MB
+  std::set<std::string> filePaths;
+  for( const auto& fileEntry : _cache_.inputFiles ){
+    if( not fileEntry.isEnabled ){ continue; }
+    filePaths.insert(resolveRootFileAndTreePath(fileEntry.path, _parameters_.globalTreePath).filePath);
+    for( const auto& friendEntry : fileEntry.friendList ){
+      if( not friendEntry.isEnabled ){ continue; }
+      filePaths.insert(resolveRootFileAndTreePath(friendEntry.path, _parameters_.globalTreePath).filePath);
+    }
+  }
+
+  struct InputFile{
+    std::string path;
+    Long64_t size;
+  };
+  std::vector<InputFile> inputFiles;
+  std::set<std::pair<dev_t, ino_t>> fileIds;
+  Long64_t totalBytes{0};
+  for( const auto& filePath : filePaths ){
+    struct stat fileInfo{};
+    // Unknown sizes retain the configured limit rather than treating them as zero.
+    if( ::stat(filePath.c_str(), &fileInfo) != 0 or not S_ISREG(fileInfo.st_mode) or fileInfo.st_size < 0 ){
+      LogWarning << "Cannot determine input size for " << filePath
+                 << "; keeping the configured loading thread limit." << std::endl;
+      return;
+    }
+    // A friend may share a physical file with the main tree or another friend.
+    if( not fileIds.emplace(fileInfo.st_dev, fileInfo.st_ino).second ){ continue; }
+    if( fileInfo.st_size > std::numeric_limits<Long64_t>::max() - totalBytes ){ return; }
+    totalBytes += fileInfo.st_size;
+    if( fileInfo.st_size > 0 ){ inputFiles.push_back({filePath, fileInfo.st_size}); }
+  }
+
+  if( totalBytes < probeSizeThreshold ){
+    _nbThreadsForLoad_ = 2;
+    LogInfo << "Input files total " << totalBytes
+            << " bytes (< 500 MB): using two readers for event selection and loading; skipping raw I/O probe."
+            << std::endl;
+    return;
+  }
+
+  // Keep at least two readers to overlap I/O with decompression and processing.
+  std::vector<int> candidates;
+  for( int nReaders = 2; nReaders <= std::min(4, maxThreads); ++nReaders ){
+    candidates.push_back(nReaders);
+  }
+  // Above four readers, try 6, 8, 12, 16, 24, ... and the exact limit.
+  for( Long64_t scale = 4; candidates.back() < maxThreads; scale *= 2 ){
+    candidates.push_back(int(std::min(Long64_t(maxThreads), scale + scale / 2)));
+    if( candidates.back() < maxThreads ){
+      candidates.push_back(int(std::min(Long64_t(maxThreads), 2 * scale)));
+    }
+  }
+
+  // Each candidate gets a separate part of every physical file, including
+  // friends. Four rounds use 1 + 2 + 4 + 8 slots: no probe range is read twice.
+  // This reduces warming by our own reads, but cannot bypass an existing OS cache.
+  constexpr Long64_t initialProbeBytes{16LL * 1024 * 1024};
+  constexpr int maxProbeAttempts{4};
+  constexpr Long64_t slotsPerCandidate{(1LL << maxProbeAttempts) - 1};
+  const Long64_t slots = slotsPerCandidate * Long64_t(candidates.size());
+  const Long64_t baseBytes = std::min(initialProbeBytes, totalBytes / slots);
+  LogInfo << "Benchmarking raw input I/O across " << inputFiles.size()
+          << " physical files (main and enabled friends), " << totalBytes << " bytes." << std::endl;
+
+  using Clock = std::chrono::steady_clock;
+  const auto probeStart = Clock::now();
+  std::vector<double> rates(candidates.size());
+  try{
+    for( int round = 0; round < maxProbeAttempts; ++round ){
+      LogInfo << "Raw I/O probe attempt " << round + 1 << "/" << maxProbeAttempts << std::endl;
+      const Long64_t roundSlots = 1LL << round;
+      const Long64_t roundOffset = roundSlots - 1;
+      const Long64_t targetBytes = baseBytes * roundSlots;
+      double shortestSeconds = std::numeric_limits<double>::max();
+      for( size_t iCandidate = 0; iCandidate < candidates.size(); ++iCandidate ){
+        const int nReaders = candidates[iCandidate];
+        const auto start = Clock::now();
+        std::vector<std::future<Long64_t>> readers;
+        // Open independent streams just like the independent TChains used by
+        // the real loader. Every reader also reads its share of the friend files.
+        for( int iReader = 0; iReader < nReaders; ++iReader ){
+          readers.emplace_back(std::async(std::launch::async, [&, iReader]{
+            std::vector<char> buffer(1024 * 1024);
+            Long64_t bytesRead{0};
+            for( const auto& file : inputFiles ){
+              const Long64_t bytes = Long64_t(
+                  static_cast<long double>(targetBytes) * file.size / totalBytes / nReaders
+              );
+              if( bytes == 0 ){ continue; }
+              const long double slot = slotsPerCandidate * iCandidate + roundOffset
+                                       + static_cast<long double>(roundSlots) * iReader / nReaders;
+              const auto offset = static_cast<std::streamoff>(file.size * slot / slots);
+              std::ifstream stream(file.path, std::ios::binary);
+              stream.seekg(offset);
+              Long64_t remaining = bytes;
+              while( remaining > 0 ){
+                const auto chunk = static_cast<std::streamsize>(
+                    std::min(remaining, Long64_t(buffer.size()))
+                );
+                stream.read(buffer.data(), chunk);
+                if( stream.gcount() != chunk ){
+                  throw std::runtime_error("Raw I/O probe could not read " + file.path);
+                }
+                remaining -= chunk;
+              }
+              bytesRead += bytes;
+            }
+            return bytesRead;
+          }));
+        }
+        Long64_t bytesRead{0};
+        // Join every reader before propagating failures (all lambdas reference
+        // the current candidate's locals).
+        std::exception_ptr failure;
+        for( auto& reader : readers ){
+          try{ bytesRead += reader.get(); }
+          catch(...){ if( not failure ){ failure = std::current_exception(); } }
+        }
+        if( failure ){ std::rethrow_exception(failure); }
+        const double seconds = std::chrono::duration<double>(Clock::now() - start).count();
+        shortestSeconds = std::min(shortestSeconds, seconds);
+        rates[iCandidate] = seconds > 0 ? double(bytesRead) / seconds : 0.;
+        LogInfo << "Raw I/O probe: " << nReaders << " reader(s), " << bytesRead
+                << " bytes in " << seconds << " s, " << rates[iCandidate] / 1.e6 << " MB/s." << std::endl;
+      }
+      // Repeat with equal, larger byte budgets for every candidate when reads
+      // were too short. The total bytes are bounded, even on slow storage.
+      if( shortestSeconds >= 0.2
+          or std::chrono::duration<double>(Clock::now() - probeStart).count() >= 2. ){
+        break;
+      }
+      if( round + 1 < maxProbeAttempts ){
+        LogInfo << "Raw I/O probe measurements are shorter than 200 ms; data may be in the filesystem cache"
+                << " (or storage may be very fast). Retrying in different file regions with a larger read volume."
+                << std::endl;
+      }
+      else{
+        LogInfo << "Raw I/O probe reached the maximum of " << maxProbeAttempts
+                << " attempts; short measurements may still be influenced by the filesystem cache." << std::endl;
+      }
+    }
+  }
+  catch( const std::exception& error ){
+    LogWarning << "Raw I/O probe failed: " << error.what()
+               << "; keeping the configured loading thread limit." << std::endl;
+    return;
+  }
+
+  const double threshold = 0.9;
+  const double bestRate = *std::max_element(rates.begin(), rates.end());
+  if( bestRate <= 0 ){ return; }
+  for( size_t iCandidate = 0; iCandidate < candidates.size(); ++iCandidate ){
+    if( rates[iCandidate] < threshold * bestRate ){ continue; }
+    _nbThreadsForLoad_ = candidates[iCandidate];
+    break;
+  }
+  LogInfo << "Raw I/O probe selected " << _nbThreadsForLoad_
+          << " reader(s) for event selection and loading (at least " << threshold*100
+          << "% of best measured throughput)." << std::endl;
+}
+
 void DataDispenser::checkFileDescriptorLimit() const{
 #if defined(__unix__) || defined(__APPLE__)
   struct rlimit fileLimit{};
   if( getrlimit(RLIMIT_NOFILE, &fileLimit) != 0 or fileLimit.rlim_cur == RLIM_INFINITY ){ return; }
 
   size_t nbFilesPerReader{0};
-  for( const auto& fileEntry : _parameters_.filePathList ){
+  for( const auto& fileEntry : _cache_.inputFiles ){
     if( not fileEntry.isEnabled ){ continue; }
     std::set<std::string> files{resolveRootFileAndTreePath(fileEntry.path, _parameters_.globalTreePath).filePath};
     for( const auto& friendEntry : fileEntry.friendList ){
@@ -1656,7 +1911,8 @@ void DataDispenser::checkFileDescriptorLimit() const{
 }
 
 int DataDispenser::getNbParallelCpu() const{
-  return GundamGlobals::getNbCpuThreads(_owner_->getNbMaxThreadsForLoad());
+  int nThreads = GundamGlobals::getNbCpuThreads(_owner_->getNbMaxThreadsForLoad());
+  return _nbThreadsForLoad_ > 0 ? std::min(nThreads, _nbThreadsForLoad_) : nThreads;
 }
 const std::string& DataDispenser::getVariableExpression(const std::string& variable_) const {
   return ::getVariableExpression(_cache_, _parameters_.variableDict, variable_);
@@ -1665,7 +1921,7 @@ std::shared_ptr<TChain> DataDispenser::openChain(bool verbose_) const{
   LogInfoIf(verbose_) << "Opening ROOT files containing events..." << std::endl;
 
   auto treeChain = std::make_shared<DatasetTreeChain>();
-  for( const auto& fileEntry : _parameters_.filePathList ){
+  for( const auto& fileEntry : _cache_.inputFiles ){
     if( not fileEntry.isEnabled ){ continue; }
     const auto source = resolveRootFileAndTreePath(fileEntry.path, _parameters_.globalTreePath);
     if( verbose_ ){
@@ -2219,8 +2475,8 @@ void DataDispenser::loadEvent(int iThread_, const std::vector<BinningLookup>& bi
     return index;
   };
 
-
-  // Reuse per-worker scratch space; retained event lists contain selected dials only.
+  // Reuse one selection buffer per worker. Copying the selected range into
+  // each cache entry avoids retaining capacity for every possible collection.
   std::vector<EventDialCache::DialIndexCacheEntry> selectedDialIndices;
   selectedDialIndices.reserve(_cache_.dialCollectionsRefList.size());
 
@@ -2577,6 +2833,8 @@ void DataDispenser::loadEvent(int iThread_, const std::vector<BinningLookup>& bi
       // update for this specific sample
       eventIndexingBuffer.getIndices().sample = _cache_.samplesToFillList[sampleIdxList[iSample]]->getIndex();
       eventIndexingBuffer.getIndices().bin = sampleBinIdxList[iSample];
+      eventIndexingBuffer.getIndices().additiveResponseBin =
+          _cache_.propagatorPtr->getAdditiveResponse().findResponseBin(eventIndexingBuffer);
       eventIndexingBuffer.getWeights().base *= sampleWeightList[iSample];
 
       // Let's claim an index. Indices are shared among threads
@@ -2608,7 +2866,7 @@ void DataDispenser::loadEvent(int iThread_, const std::vector<BinningLookup>& bi
 
           const auto dial = eventByEventDialBuffer.find(dialCollectionRef->getIndex());
           if( dial != eventByEventDialBuffer.end() ){
-            selectedDialIndices.push_back({std::size_t(dialCollectionRef->getIndex()), dial->second});
+            selectedDialIndices.push_back({std::size_t(dialCollectionRef->getIndex()), std::size_t(dial->second)});
           }
 
           continue; // skip the rest

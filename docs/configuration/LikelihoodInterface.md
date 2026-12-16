@@ -18,9 +18,14 @@ using `jointProbabilityConfig`.
 | datasetList | Json | Deprecated: use `datasetManagerConfig.datasetList` | |
 | jointProbabilityConfig              | Json | Configure the joint probability calculation | BarlowLLH |
 | plotGeneratorConfig                 | Json |                                             |           |
+| useBinnedAsimov                      | bool | Keep Asimov data as a snapshot of the model histogram, including errors and out-of-bin content. | false |
 | enableStatThrowInToys               | bool |                                             |           |
 | gaussStatThrowInToys                | bool |                                             |           |
 | enableEventMcThrow                  | bool |                                             |           |
+
+`useBinnedAsimov` skips the data event tree and requires data plots that use
+events to be disabled. It applies to Asimov data and keeps the event-based
+path for toys and independently loaded data.
 
 ### `jointProbabilityConfig`
 
@@ -36,6 +41,15 @@ probability implementation.
 This option is intended for analyses where the user-defined binning contains
 bins that are meant to stay empty, for example with square binning layouts
 that include unreachable phase-space regions.
+
+#### `PoissonLLH` options
+
+| Option | Type | Description | Default |
+|--------|------|-------------|---------|
+| `ignoreZeroPrediction` | bool | P-Theta compatibility. A bin with an exactly zero prediction at the current fit point contributes zero even if it has positive data. The bin can contribute again when its prediction becomes positive. | `false` |
+
+This option changes the Poisson deviance for positive data and exactly zero
+prediction from infinity to zero, creating a discontinuity at zero.
 
 ### `datasetManagerConfig`
 

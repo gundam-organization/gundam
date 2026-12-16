@@ -57,7 +57,27 @@ double EventFormula::evalResponse(const DialInputBuffer& input_) const {
   return _formula_->evalResponse(bindInputs(*_definition_, _eventValues_.data(), input_));
 }
 
+bool EventFormula::hasAnalyticGradient() const {
+  return _formula_->hasAnalyticGradient();
+}
 
+double EventFormula::evalGradient(const DialInputBuffer& input_, int iInput_) const {
+  if( iInput_ < 0 or size_t(iInput_) >= input_.getInputBuffer().size() ){ return 0.; }
+  return evalParameterGradient(*_formula_, *_definition_, bindInputs(*_definition_, _eventValues_.data(), input_), iInput_);
+}
+double EventFormula::evalParameterGradient(const DialBase& formula_, const Definition& definition_,
+                                           const DialInputBuffer& boundInput_, int parameterIndex_){
+  double gradient{0.};
+  // The caller indexes the collection's parameter-only input buffer. Map it
+  // into the formula's mixed layout and keep loaded event values constant.
+  for( size_t i = 0; i < definition_.inputs.size(); ++i ){
+    const auto& source = definition_.inputs[i];
+    if( source.eventIndex < 0 and source.parameterIndex == parameterIndex_ ){
+      gradient += formula_.evalGradient(boundInput_, int(i));
+    }
+  }
+  return gradient;
+}
 
 std::string EventFormula::getSummary() const {
   std::stringstream ss;

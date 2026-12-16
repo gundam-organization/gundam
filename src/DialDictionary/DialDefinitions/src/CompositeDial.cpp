@@ -7,6 +7,7 @@
 #include "Logger.h"
 
 #include <cmath>
+#include <cstring>
 #include <exception>
 #include <algorithm>
 #include <map>
@@ -168,6 +169,13 @@ const double* CompositeDial::getNodeEventValues(const NodeBinding& binding_) con
   return _eventValues_.data() + binding_.firstEventValue;
 }
 
+double CompositeDial::getNodeEventValue(int nodeIndex_, std::size_t eventIndex_) const {
+  if( getOutputs().empty() ){
+    return _eventValues_.at(_nodeBindings_.at(nodeIndex_).firstEventValue + eventIndex_);
+  }
+  return _eventValues_.at(_definition_->eventInputIndices.at(nodeIndex_).at(eventIndex_));
+}
+
 void CompositeDial::prepareEventInputs(const std::vector<DialCollection>& collections_){
   if( getOutputs().empty() ){ return; }
   auto& definition = *_definition_;
@@ -266,7 +274,8 @@ void CompositeDial::bind(const std::function<const DialInterface*(int)>& findInt
 }
 
 DialInputBuffer CompositeDial::makeNodeInputs(
-    const Node& node_, const NodeBinding& binding_, const DialInputBuffer& input_, const std::vector<double>& responses_) const {
+    const Node& node_, const NodeBinding& binding_, const DialInputBuffer& input_, const std::vector<double>& responses_,
+    std::vector<double>* mirrorGradients_) const {
   std::vector<double> values;
   values.reserve(node_.inputs.size());
   size_t iParameter = 0;
@@ -276,15 +285,19 @@ DialInputBuffer CompositeDial::makeNodeInputs(
     double value = source.bufferIndex >= 0 ? input_.getInputBuffer()[source.bufferIndex]
                                           : responses_[source.nodeIndex];
     const auto& edges = binding_.settings->mirrorEdges[iParameter++];
+    double slope = 1.;
     if( not std::isnan(edges.minValue) ){
       const double raw = std::fmod(value - edges.minValue, 2 * edges.range);
       value = std::abs(raw);
+      slope = raw < 0 ? -1. : 1.;
       if( value > edges.range ){
         value = 2 * edges.range - value;
+        slope = -slope;
       }
       value += edges.minValue;
     }
     values.emplace_back(value);
+    if( mirrorGradients_ != nullptr ){ mirrorGradients_->emplace_back(slope); }
   }
   DialInputBuffer buffer;
   buffer.setInputValues(std::move(values));
@@ -319,8 +332,110 @@ std::vector<double> CompositeDial::evalOutputs(const DialInputBuffer& input_) co
   return responses;
 }
 
+bool CompositeDial::hasAnalyticGradient() const {
+  LogThrowIf(not _isBound_, "Composite: analytic gradient requires an event-bound graph");
+  for( int index : _definition_->evaluationOrder ){
+    const auto& node = _definition_->nodes[index];
+    const auto& binding = _nodeBindings_[index];
+    try{
+      LogThrowIf(binding.dial == nullptr or not binding.dial->hasAnalyticGradient(),
+                 "Unsupported analytic gradient");
+      for( const auto& edges : binding.settings->mirrorEdges ){
+        LogThrowIf(not std::isnan(edges.minValue) and
+                   (not std::isfinite(edges.minValue) or not std::isfinite(edges.range) or edges.range <= 0.),
+                   "Invalid mirror bounds for composite gradient");
+      }
+    }
+    catch( const std::exception& error ){
+      // LogThrow stringifies its stream expression for what(), losing the
+      // evaluated node name. Preserve the complete path for callers too.
+      const std::string message = "Composite node " + node.name + ": " + error.what();
+      LogError << message << std::endl;
+      throw std::runtime_error(message);
+    }
+  }
+  return true;
+}
+
+std::vector<double> CompositeDial::evalGradients(const DialInputBuffer& input_) const {
+  return evalOutputGradients(input_, _outputIndex_);
+}
+
+std::vector<double> CompositeDial::evalOutputGradients(const DialInputBuffer& input_, int nodeIndex_) const {
+  LogThrowIf(not _isBound_, "Composite: graph has not been bound to an event");
+  LogThrowIf(input_.getBufferSize() != _inputCount_, "Composite: input count mismatch");
+  // All scratch is call-local: bound curves and graphs may be shared by workers.
+  std::vector<double> responses(_definition_->nodes.size());
+  std::vector<DialInputBuffer> inputs(_definition_->nodes.size());
+  std::vector<std::vector<double>> mirrorGradients(_definition_->nodes.size());
+  std::vector<double> supervisorGradients(_definition_->nodes.size());
+  for( int index : _definition_->evaluationOrder ){
+    const auto& node = _definition_->nodes[index];
+    const auto& binding = _nodeBindings_[index];
+    inputs[index] = makeNodeInputs(node, binding, input_, responses, &mirrorGradients[index]);
+    if( binding.settings->eventFormula ){
+      inputs[index] = bindEventInputs(index, inputs[index]);
+    }
+    const double raw = binding.dial->evalResponse(inputs[index]);
+    responses[index] = binding.settings->supervisor.process(raw);
+    supervisorGradients[index] = binding.settings->supervisor.evalDerivative(raw);
+  }
+  std::vector<double> adjoints(_definition_->nodes.size(), 0.);
+  std::vector<double> result(_inputCount_, 0.);
+  adjoints.at(nodeIndex_) = 1.;
+  for( auto position = _definition_->evaluationOrder.rbegin(); position != _definition_->evaluationOrder.rend(); ++position ){
+    const int index = *position;
+    if( supervisorGradients[index] == 0. or adjoints[index] == 0. ){ continue; }
+    const auto& node = _definition_->nodes[index];
+    const auto& binding = _nodeBindings_[index];
+    std::vector<double> local;
+    if( const auto& formula = binding.settings->eventFormula ){
+      local.resize(mirrorGradients[index].size());
+      for( size_t i = 0; i < local.size(); ++i ){
+        local[i] = EventFormula::evalParameterGradient(*binding.dial, *formula, inputs[index], int(i));
+      }
+    }
+    else { local = binding.dial->evalGradients(inputs[index]); }
+    LogThrowIf(local.size() != mirrorGradients[index].size(),
+               "Composite node " << node.name << ": gradient size mismatch");
+    size_t iParameter = 0;
+    for( const auto& source : node.inputs ){
+      if( not source.eventVariable.empty() ){ continue; }
+      const double contribution = adjoints[index] * supervisorGradients[index] * local[iParameter] * mirrorGradients[index][iParameter];
+      ++iParameter;
+      if( source.bufferIndex >= 0 ){ result[source.bufferIndex] += contribution; }
+      else{ adjoints[source.nodeIndex] += contribution; }
+    }
+  }
+  return result;
+}
+
+double CompositeDial::evalGradient(const DialInputBuffer& input_, int iInput_) const {
+  LogThrowIf(iInput_ < 0 or iInput_ >= _inputCount_, "Composite: invalid gradient input index " << iInput_);
+  return evalGradients(input_)[iInput_];
+}
+
 std::string CompositeDial::getSummary() const {
   std::stringstream ss;
   ss << "Composite: " << _definition_->nodes.size() << " nodes, output=" << _definition_->nodes[_outputIndex_].name;
   return ss.str();
+}
+
+double CompositeOutputDial::Evaluation::eval(const DialInputBuffer& input_, std::size_t output_){
+  std::lock_guard<std::mutex> lock(_mutex_);
+  const auto& values = input_.getInputBuffer();
+  const bool sameValues = values.size() == _inputs_.size() and
+      (values.empty() or std::memcmp(values.data(), _inputs_.data(), values.size() * sizeof(double)) == 0);
+  if( _responses_.empty() or _revision_ != input_.getRevision() or not sameValues ){
+    auto updated = _graph_->evalOutputs(input_);
+    _inputs_ = values;
+    _responses_ = std::move(updated);
+    _revision_ = input_.getRevision();
+  }
+  return _responses_.at(output_);
+}
+
+std::vector<double> CompositeOutputDial::evalGradients(const DialInputBuffer& input_) const {
+  const auto& graph = getGraph();
+  return graph.evalOutputGradients(input_, graph.getOutputs().at(_output_).nodeIndex);
 }

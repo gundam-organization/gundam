@@ -133,7 +133,7 @@ void PythonInterface::bindSamplesManager(pybind11::module_& module){
   .def("isBinningResponseEnabled", &Histogram::isBinningResponseEnabled)
   .def("evaluateBinningResponse", &Histogram::evaluateBinningResponse)
   .def("evaluateEventBinningResponse", &Histogram::evaluateEventBinningResponse)
-  .def("getOutsideBinContent", &Histogram::getOutsideBinContent, pybind11::return_value_policy::reference_internal)
+  .def("getOutsideBinContent", pybind11::overload_cast<>(&Histogram::getOutsideBinContent), pybind11::return_value_policy::reference_internal)
   .def("refillHistogram", &Histogram::refillHistogram, pybind11::arg("iThread") = -1)
   .def("getBinContentList", pybind11::overload_cast<>(&Histogram::getBinContentList),
        pybind11::return_value_policy::reference_internal)

@@ -11,6 +11,7 @@ void bindDialDictionary(pybind11::module_& module);
 void bindPropagator(pybind11::module_& module);
 void bindDatasetManager(pybind11::module_& module);
 void bindStatisticalInference(pybind11::module_& module);
+void bindBackends(pybind11::module_& module);
 void bindFitter(pybind11::module_& module);
 }
 #endif
