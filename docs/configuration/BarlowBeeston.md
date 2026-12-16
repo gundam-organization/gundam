@@ -144,9 +144,9 @@ respect to mu and sigma. For effective counts from 0.3 to 1e14 it agrees with
 60-digit arithmetic to about 1e-15 relative to n+mu where `long double` has
 extended precision (x86-64), and to about 1e-11 where it equals `double`
 (for example Apple silicon). The unit tests pass in both cases. Gamma functions
-are evaluated with a Stirling series differenced between m+1/2 and m+1/2+n, so
-the MC correction keeps its relative precision when m is large. No call to
-`std::lgamma`, which is not thread safe, is made. Input conventions follow
+are evaluated with Stirling series. For large m their leading terms are cancelled
+analytically and written with `halfPoissonDeviance`, so the MC correction keeps
+its relative precision. No call to `std::lgamma`, which is not thread safe, is made. Input conventions follow
 `BarlowBeestonLitePoisson`: (0,0,0) contributes zero; mu=0 with n>0 or sigma>0,
 and negative or nonfinite inputs, return infinity.
 
