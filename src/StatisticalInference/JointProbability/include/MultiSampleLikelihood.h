@@ -33,62 +33,53 @@ namespace JointProbability {
       double uncertaintyGradient{0}; // dD/dsigma at fixed mu
     };
 
-    /// Partial derivatives include the dependence of m and w on both mu and sigma:
-    ///   dD/dmu = (2/mu) * ((mu-n)/(1+w) - 2*slope),   dD/dsigma = 4*slope/sigma,
-    ///   slope  = (mu-n)/(1+w) - m*log1p(w) + m*(digamma(m+1/2+n) - digamma(m+1/2)).
+    /// D = Q + correction, with m = mu^2/sigma^2 the effective number of MC events:
+    ///   Q = C(n; beta*mu) + C(m; beta*m),  C(a; b) = 2*(b - a - a*log(b/a)),  beta = (n+m)/(mu+m),
+    ///   correction = -2*[c(n+m) - c(m)],  c(x) = log(Gamma(x+1/2) * exp(x) / (sqrt(2*pi) * x^x)).
+    /// Q is the BarlowBeestonLitePoisson objective and carries the whole dependence on mu.
+    /// The correction depends on n and m only and lies between -log(2) and 0.
+    /// With H = D/2 as a function of (mu, m), beta minimises the expression defining Q, so
+    ///   mu*dH/dmu = beta*mu - n,   m*dH/dm = C(m; beta*m)/2 + m*(c'(m) - c'(n+m)),
+    /// and m = mu^2/sigma^2 gives  dD/dmu = 2*(mu*dH/dmu + 2*m*dH/dm)/mu,  dD/dsigma = -4*m*dH/dm/sigma.
     [[nodiscard]] static Evaluation evaluate(double data_, double pred_, double err_) {
       const double inf = std::numeric_limits<double>::infinity();
       const double nan = std::numeric_limits<double>::quiet_NaN();
       if( not std::isfinite(data_) or not std::isfinite(pred_) or not std::isfinite(err_)
           or data_ < 0 or pred_ < 0 or err_ < 0 ) return {inf, nan, nan};
-      const long double n = data_, mu = pred_, sigma = err_;
+      const double n = data_, mu = pred_, sigma = err_;
       if( mu == 0 ) {
-        // Zero total MC weight with nonzero variance is outside this model.
+        // Zero total MC weight with nonzero variance or nonzero data is outside this model.
         if( sigma != 0 or n != 0 ) return {inf, nan, nan};
         return {0, 2, 0};
       }
 
-      const long double m = (mu / sigma) * (mu / sigma); // effective number of MC events
-      if( sigma == 0 or not std::isfinite(m) ) {
-        // Infinite MC statistics: Poisson deviance, with the leading order-sigma^2 slope.
-        const long double pull = (mu - n) / mu;
-        return {double(2 * GundamUtils::halfPoissonDeviance(n, mu)),
-                double(n == 0 ? 2 : 2 * pull), double(-2 * sigma * pull * pull)};
+      const double m = (mu / sigma) * (mu / sigma);
+      if( m > 1.e100 ) {
+        // No MC uncertainty: Poisson deviance, with the leading order-sigma^2 slope.
+        const double pull = (mu - n) / mu;
+        return {double(2 * GundamUtils::halfPoissonDeviance(n, mu)), 2 * pull, -2 * sigma * pull * pull};
       }
 
-      // Gamma(m+1/2+n)/Gamma(m+1/2): for small m, the recurrence Gamma(y+1) = y*Gamma(y)
-      // first moves the argument z up to where the Stirling series are accurate.
-      long double shift = .5L, logGammaTerm = 0, digammaTerm = 0;
-      for( ; m + shift < _stirlingThreshold_; shift += 1 ) {
-        logGammaTerm -= std::log1p(n / (m + shift));
-        digammaTerm += n / (m + shift) / (m + shift + n);
-      }
-      const long double z = m + shift, x = n / z;
-      logGammaTerm += logGammaSeries(z + n) - logGammaSeries(z) - std::log1p(x) / 2;
-      digammaTerm += digammaSeries(z + n) - digammaSeries(z);
+      // Both terms of Q have the form a*(rho - 1 - log(rho)); each rho - 1 is formed
+      // without cancellation and passed to halfPoissonDeviance as its residual.
+      const double beta = (n + m) / (mu + m);
+      const double betaMinusOne = (n - mu) / (mu + m);
+      const double mcTerm = m == 0 ? 0 : double(GundamUtils::halfPoissonDeviance(m, beta * m, betaMinusOne));
+      const double dataTerm = n == 0 ? mu * (m / (mu + m))
+          : double(GundamUtils::halfPoissonDeviance(n, beta * mu, -betaMinusOne * (m / n)));
 
-      long double halfValue, slope;
-      if( m + .5L < _stirlingThreshold_ ) {
-        // log(1+w), with w = sigma^2/mu. If w overflows, it is taken from the inputs instead.
-        const long double w = sigma * (sigma / mu);
-        const long double log1pW = std::isfinite(w) ? std::log1p(w) : std::log(m + mu) - 2 * std::log(mu / sigma);
-        halfValue = m * log1pW - z * std::log1p(x) - logGammaTerm
-                    + (n == 0 ? 0 : n * std::log(n / (z + n) * ((m + mu) / mu)));
-        slope = m * ((mu - n) / (m + mu) - log1pW + std::log1p(x) + x / (z + n) / 2 + digammaTerm);
+      // c(m) - c(n+m), and m times its derivative with respect to m.
+      double correction = 0, correctionSlope = 0;
+      if( n > 0 ) {
+        const LogG low = logG(m), high = logG(n + m);
+        correction = low.value - high.value;
+        if( m > 0 ) correctionSlope = m * (low.derivative - high.derivative);
       }
-      else {
-        // The terms of order m*log(m), mu and n cancel analytically. What remains has the form
-        // y - m*log1p(y/m), which halfPoissonDeviance(m, m+y, y/m) evaluates without cancellation.
-        const long double mcTerm = GundamUtils::halfPoissonDeviance(m, m + mu, mu / m);
-        const long double dataTerm = GundamUtils::halfPoissonDeviance(z, z + n, x);
-        halfValue = GundamUtils::halfPoissonDeviance(n, mu) - mcTerm + dataTerm - logGammaTerm
-                    + n * (std::log1p(mu / m) - std::log1p((n + shift) / m));
-        slope = (n - mu) * (mu / (m + mu)) + mcTerm - (m / z) * dataTerm
-                - x * ((n + shift) / (z + n)) / 2 + m * digammaTerm;
-      }
-      return {double(2 * halfValue),
-              double(2 / mu * ((mu - n) * (m / (m + mu)) - 2 * slope)),
-              double(4 * slope / sigma)};
+
+      const double slope = mcTerm + correctionSlope;  // m*dH/dm
+      return {2 * (dataTerm + mcTerm + correction),
+              2 * ((mu - n) * (m / (mu + m)) + 2 * slope) / mu,
+              -4 * slope / sigma};
     }
 
     [[nodiscard]] double eval(double data_, double pred_, double err_, int) const override {
@@ -124,19 +115,39 @@ namespace JointProbability {
     }
 
   private:
-    // Above this argument the truncated Stirling series below are accurate to about 1e-16.
-    static constexpr long double _stirlingThreshold_ = 20;
-
-    // lnGamma(y) = (y-1/2) ln y - y + ln(2 pi)/2 + logGammaSeries(y).
-    static long double logGammaSeries(long double y_) {
-      const long double u = 1 / (y_ * y_);
-      return (1.L/12 - u * (1.L/360 - u * (1.L/1260 - u * (1.L/1680 - u / 1188)))) / y_;
-    }
-
-    // digamma(y) = ln y - 1/(2y) + digammaSeries(y).
-    static long double digammaSeries(long double y_) {
-      const long double u = 1 / (y_ * y_);
-      return -u * (1.L/12 - u * (1.L/120 - u * (1.L/252 - u * (1.L/240 - u / 132))));
+    // c(x) = log(Gamma(x+1/2) * exp(x) / (sqrt(2*pi) * x^x)) and dc/dx, for x >= 0.
+    // c -> -log(2)/2 for x -> 0 and c -> -1/(24*x) for large x; dc/dx diverges at x = 0.
+    struct LogG { double value{0}; double derivative{0}; };
+    static LogG logG(double x_) {
+      // Stirling series c(x) = sum_k a[k] / x^(2k+1), used for x >= 10, where the first
+      // omitted term is below 1e-17.
+      static constexpr double a[8] = {-1./24, 7./2880, -31./40320, 127./215040, -511./608256,
+                                      1414477./738017280, -8191./1277952, 118518239./4010803200.};
+      // Below that, x is raised by one until the series applies:
+      //   c(x)  - c(x+1)  = x*log(1+1/x) - 1 + log((x+1)/(x+1/2)),
+      //   c'(x) - c'(x+1) = log(1+1/x) - 1/(x+1/2) = 2*(atanh(t) - t),  t = 1/(2x+1).
+      LogG out;
+      for( ; x_ < 10; x_ += 1 ) {
+        const double t = 1 / (2 * x_ + 1);
+        double atanhMinusT;  // t^3/3 + t^5/5 + ..., without cancellation for small t
+        if( t < .2 ) {
+          double series = 0;
+          for( int k = 12; k >= 1; --k ) series = 1. / (2 * k + 1) + t * t * series;
+          atanhMinusT = series * t * t * t;
+        }
+        else atanhMinusT = .5 * std::log1p(1 / x_) - t;
+        out.value += (x_ > 0 ? x_ * std::log1p(1 / x_) : 0.) - 1 + std::log1p(t);
+        out.derivative += 2 * atanhMinusT;
+      }
+      const double u = 1 / (x_ * x_);
+      double value = 0, derivative = 0;
+      for( int k = 7; k >= 0; --k ) {
+        value = a[k] + u * value;
+        derivative = -(2 * k + 1) * a[k] + u * derivative;
+      }
+      out.value += value / x_;
+      out.derivative += derivative * u;
+      return out;
     }
   };
 }

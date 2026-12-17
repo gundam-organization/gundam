@@ -140,15 +140,25 @@ Reference: C. A. Arguelles, A. Schneider and T. Yuan,
 [arXiv:2612.17778](https://arxiv.org/abs/2612.17778).
 
 `evaluate` returns the objective and its analytic partial derivatives with
-respect to mu and sigma. For effective counts from 0.3 to 1e14 it agrees with
-60-digit arithmetic to about 1e-15 relative to n+mu where `long double` has
-extended precision (x86-64), and to about 1e-11 where it equals `double`
-(for example Apple silicon). The unit tests pass in both cases. Gamma functions
-are evaluated with Stirling series. For large m their leading terms are cancelled
-analytically and written with `halfPoissonDeviance`, so the MC correction keeps
-its relative precision. No call to `std::lgamma`, which is not thread safe, is made. Input conventions follow
-`BarlowBeestonLitePoisson`: (0,0,0) contributes zero; mu=0 with n>0 or sigma>0,
-and negative or nonfinite inputs, return infinity.
+respect to mu and sigma. It computes the objective as
+
+    D = Q + correction,
+    correction = -2*[c(n+m) - c(m)],  c(x) = log(Gamma(x+1/2) * exp(x) / (sqrt(2*pi) * x^x)),
+
+where Q is the `BarlowBeestonLitePoisson` objective above. Q carries the whole
+dependence on mu. The correction depends on n and m only and lies between
+-log(2) and 0. c(x) is a Stirling series for x >= 10 and is stepped up to that
+range by a recurrence below it. No call to `std::lgamma`, which is not thread
+safe, is made.
+
+The evaluation uses plain double precision and gives the same accuracy on all
+platforms. For effective counts from 0.3 to 1e14 it agrees with 60-digit
+arithmetic to about 1e-14 relative to n+mu in the value, and to about 1e-11
+in the derivatives. If mu is so small that m = mu^2/sigma^2 underflows
+(mu below about 1e-162 for sigma of order 1), dD/dmu is returned as 0.
+
+Input conventions follow `BarlowBeestonLitePoisson`: (0,0,0) contributes zero;
+mu=0 with n>0 or sigma>0, and negative or nonfinite inputs, return infinity.
 
 ## Shared numerical helper
 

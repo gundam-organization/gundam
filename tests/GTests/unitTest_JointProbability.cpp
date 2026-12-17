@@ -750,10 +750,10 @@ TEST(jointProbability, MultiSampleHasNoTiltAlongDegenerateDirection) {
 TEST(jointProbability, MultiSampleAnalyticGradients) {
     using MultiSample = JointProbability::MultiSampleLikelihood;
     // sigma values cover effective counts m = (mu/sigma)^2 on both sides of the
-    // switch between direct evaluation and the Stirling series (m + 1/2 = 20).
+    // switch between the recurrence and the Stirling series (m = 10).
     for (double n : {0., 1., 20., 1.e6}) {
         for (double mu : {.1, 2., 20., 1000.}) {
-            for (double sigma : {.01, mu/std::sqrt(19.4), mu/std::sqrt(19.6), 2., 100.}) {
+            for (double sigma : {.01, mu/std::sqrt(9.9), mu/std::sqrt(10.1), 2., 100.}) {
                 SCOPED_TRACE(::testing::Message() << "n=" << n << ", mu=" << mu << ", sigma=" << sigma);
                 const auto actual = MultiSample::evaluate(n, mu, sigma);
                 const double h = mu*1.e-5, k = sigma*1.e-5;
@@ -769,14 +769,42 @@ TEST(jointProbability, MultiSampleAnalyticGradients) {
 
 TEST(jointProbability, MultiSampleContinuousAcrossSeriesSwitch) {
     using MultiSample = JointProbability::MultiSampleLikelihood;
-    for (double n : {0., 3., 19.5, 1000.}) {
-        const double mu = 19.5;   // sigma = 1 puts m + 1/2 exactly at the switch
-        const auto below = MultiSample::evaluate(n, mu, 1 + 1.e-12);
-        const auto above = MultiSample::evaluate(n, mu, 1 - 1.e-12);
-        EXPECT_NEAR(below.value, above.value, 1.e-11*(1 + n));
-        // The two points differ by 2e-12 in sigma; second derivatives reach O(n).
+    // The Stirling series starts at m = 10 and at n + m = 10.
+    for (double n : {0., 3., 6., 1000.}) {
+      for (double m : {10., 10. - n}) {
+        if (m <= 0) continue;
+        const double mu = 19.5, sigma = mu/std::sqrt(m);
+        const auto below = MultiSample::evaluate(n, mu, sigma*(1 + 1.e-12));
+        const auto above = MultiSample::evaluate(n, mu, sigma*(1 - 1.e-12));
+        // The two points differ by 2e-12*sigma; the value may change only by the slope times that.
+        EXPECT_NEAR(below.value - above.value, below.uncertaintyGradient*2.e-12*sigma, 1.e-13*(1 + n + mu));
+        // Second derivatives reach O(n).
         EXPECT_NEAR(below.predictionGradient, above.predictionGradient, 1.e-9*(1 + n));
         EXPECT_NEAR(below.uncertaintyGradient, above.uncertaintyGradient, 1.e-9*(1 + n));
+      }
+    }
+}
+
+// D = Q + correction, where Q is the BarlowBeestonLitePoisson objective and the
+// correction depends only on n and m = mu^2/sigma^2 and lies between -log(2) and 0.
+TEST(jointProbability, MultiSampleIsLitePoissonPlusBoundedCorrection) {
+    using MultiSample = JointProbability::MultiSampleLikelihood;
+    using Lite = JointProbability::BarlowBeestonLitePoisson;
+    for (double n : {0., 1., 7., 300., 1.e5}) {
+        for (double m : {.5, 4., 10., 250., 1.e6}) {
+            SCOPED_TRACE(::testing::Message() << "n=" << n << ", m=" << m);
+            auto correction = [&](double mu) {
+                const double sigma = mu/std::sqrt(m);
+                return MultiSample::evaluate(n, mu, sigma).value - Lite::evaluate(n, mu, sigma).value;
+            };
+            const double reference = correction(.5*n + 1.);
+            EXPECT_LE(reference, 1.e-12);
+            EXPECT_GE(reference, -std::log(2.));
+            if (n == 0) { EXPECT_NEAR(reference, 0, 1.e-12); }
+            for (double mu : {.01, 3., 2.*n + 5., 1.e7}) {
+                EXPECT_NEAR(correction(mu), reference, 1.e-12*(1 + n + mu));
+            }
+        }
     }
 }
 
@@ -802,11 +830,15 @@ TEST(jointProbability, MultiSampleLimitsAndStability) {
         EXPECT_NEAR(actual.uncertaintyGradient, -2*sigma*residual*residual/(mu*mu), 1.e-7*sigma);
     }
     for (const auto& point : std::vector<std::vector<double>>{{10, 1.e-300, 1}, {10, 1.e300, 1.e300},
-            {10, 2, 1.e300}, {0, 1.e300, 1.e300}, {1.e6, 1.e-3, 1.e-3}, {1.e-100, 1, 1}}) {
+            {10, 2, 1.e300}, {0, 1.e300, 1.e300}, {1.e6, 1.e-3, 1.e-3}, {1.e-100, 1, 1}, {10, 1.e-150, 1}}) {
         SCOPED_TRACE(::testing::Message() << "n=" << point[0] << ", mu=" << point[1] << ", sigma=" << point[2]);
         const auto actual = MultiSample::evaluate(point[0], point[1], point[2]);
         EXPECT_TRUE(std::isfinite(actual.value));
         EXPECT_TRUE(std::isfinite(actual.predictionGradient));
         EXPECT_TRUE(std::isfinite(actual.uncertaintyGradient));
     }
+    // 60-digit reference values at two extreme inputs.
+    EXPECT_NEAR(MultiSample::evaluate(10, 1.e300, 1.e300).value, 1374.7771922279034, 1.e-10);
+    EXPECT_NEAR(MultiSample::evaluate(10, 1.e-150, 1).value, -0.68481869307721341, 1.e-13);
+    EXPECT_NEAR(MultiSample::evaluate(10, 1.e-150, 1).predictionGradient, 20., 1.e-12);
 }
