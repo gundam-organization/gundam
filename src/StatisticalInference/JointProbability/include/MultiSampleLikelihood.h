@@ -51,7 +51,8 @@ namespace JointProbability {
         return {0, 2, 0};  // empty bin: D = 2*mu for n = 0 and sigma = 0
       }
 
-      const double m = (mu / sigma) * (mu / sigma);
+      double m = (mu / sigma) * (mu / sigma);
+      if( m < std::numeric_limits<double>::min() ) m = 0;  // subnormal m: 1/m overflows in logG
       if( m > 1.e100 ) {
         // No MC uncertainty, including sigma = 0 where m is infinite:
         // D = Poisson deviance - (sigma*pull)^2, and the second term is below double precision.
@@ -76,7 +77,7 @@ namespace JointProbability {
         if( m > 0 ) correctionSlope = m * (low.derivative - high.derivative);
       }
 
-      // If m underflows to zero (mu/sigma below 1e-162), dD/dmu is returned as 0.
+      // If m is zero here (mu/sigma below 1.5e-154), dD/dmu is returned as 0.
       const double slope = mcTerm + correctionSlope;  // m*dH/dm
       return {2 * (dataTerm + mcTerm + correction),
               2 * ((mu - n) * (m / (mu + m)) + 2 * slope) / mu,

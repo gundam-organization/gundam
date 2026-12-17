@@ -830,15 +830,17 @@ TEST(jointProbability, MultiSampleLimitsAndStability) {
         EXPECT_NEAR(actual.uncertaintyGradient, -2*sigma*residual*residual/(mu*mu), 1.e-7*sigma);
     }
     for (const auto& point : std::vector<std::vector<double>>{{10, 1.e-300, 1}, {10, 1.e300, 1.e300},
-            {10, 2, 1.e300}, {0, 1.e300, 1.e300}, {1.e6, 1.e-3, 1.e-3}, {1.e-100, 1, 1}, {10, 1.e-150, 1}}) {
+            {10, 2, 1.e300}, {0, 1.e300, 1.e300}, {1.e6, 1.e-3, 1.e-3}, {1.e-100, 1, 1}, {10, 1.e-150, 1},
+            {10, 1.e-158, 1}}) {
         SCOPED_TRACE(::testing::Message() << "n=" << point[0] << ", mu=" << point[1] << ", sigma=" << point[2]);
         const auto actual = MultiSample::evaluate(point[0], point[1], point[2]);
         EXPECT_TRUE(std::isfinite(actual.value));
         EXPECT_TRUE(std::isfinite(actual.predictionGradient));
         EXPECT_TRUE(std::isfinite(actual.uncertaintyGradient));
     }
-    // 60-digit reference values at two extreme inputs.
+    // High-precision reference values at extreme inputs. At the last one m = mu^2/sigma^2 is subnormal.
     EXPECT_NEAR(MultiSample::evaluate(10, 1.e300, 1.e300).value, 1374.7771922279034, 1.e-10);
     EXPECT_NEAR(MultiSample::evaluate(10, 1.e-150, 1).value, -0.68481869307721341, 1.e-13);
+    EXPECT_NEAR(MultiSample::evaluate(10, 1.e-158, 1).value, -0.68481869307721341, 1.e-13);
     EXPECT_NEAR(MultiSample::evaluate(10, 1.e-150, 1).predictionGradient, 20., 1.e-12);
 }
