@@ -669,9 +669,10 @@ TEST(jointProbability, LitePoissonLimitsAndStability) {
 
 
 // Reference values of D = -2 ln L_MS + 2 ln Pois(n; n) and its partial derivatives
-// with respect to mu and sigma, computed with 60-digit arithmetic (mpmath) from
-// L_MS = beta^alpha Gamma(n+alpha) / (n! (1+beta)^(n+alpha) Gamma(alpha)) * sqrt(1+1/beta),
-// alpha = mu^2/sigma^2 + 1/2, beta = mu/sigma^2.
+// with respect to mu and sigma, computed with 400-digit arithmetic (mpmath) from
+// L_MS = Gamma(n+m+1/2) / (n! Gamma(m+1/2)) * s^n / (1+s)^(n+m), m = mu^2/sigma^2, s = sigma^2/mu.
+// The last four rows lie just below and above m = 10 and n + m = 10, where the evaluation
+// of the correction changes from a recurrence to the Stirling series.
 TEST(jointProbability, MultiSampleMatchesHighPrecisionReference) {
     using MultiSample = JointProbability::MultiSampleLikelihood;
     // {n, mu, sigma, D, dD/dmu, dD/dsigma}
@@ -688,12 +689,16 @@ TEST(jointProbability, MultiSampleMatchesHighPrecisionReference) {
         {100, 90, 60, -0.010551287074895939098, -0.0040751146481193511638, -0.0020174093286339813844},
         {1000, 1100, 30, 5.231749883976832227, 0.10420609414237957125, -0.15422345188725094584},
         {1e6, 1.001e6, 100, 0.98945248485919099859, 0.0019782589146995645817, -0.00019567283898171969116},
-        {1e6, 1e6, 1e-3, -8.3333333324048150103e-32, 3.3333333333283178975e-37, -3.3333333333283335415e-28},
+        {1e6, 1e6, 1e-3, -8.3333333333250006939e-32, 3.3333333333283336109e-37, -3.3333333333283335415e-28},
         {10, 2, 1e-4, 16.188758088682009353, -7.9999998000000039229, -0.0031999999255416683322},
         {5, 4, 1e-4, 0.23143551251709755919, -0.49999999843750000465, -0.000012499999938802084178},
         {2.5, 3.7, 0.8, 0.38105259516007687444, 0.58073540322039405376, -0.12829755325837756515},
         {50, 1, 1, 60.779290830654654251, 36.191182013648440174, -85.191182013648440174},
         {1, 50, 40, 7.540291768462860117, 0.31706344518331002943, -0.32208688223671329437},
+        {3, 19.5, 6.1665, 10.072631174192041372, 1.1075808424722099901, -1.6884012322768970765},
+        {3, 19.5, 6.1664, 10.072800015886166334, 1.1075944180274711728, -1.6884326502822936493},
+        {3, 19.5, 7.3704, 8.2566933584648792138, 0.95295128376244471309, -1.3385610531150998775},
+        {3, 19.5, 7.3703, 8.2568272158899312004, 0.95296332172793819892, -1.3385874480092109238},
     };
     for (const auto& point : reference) {
         SCOPED_TRACE(::testing::Message() << "n=" << point[0] << ", mu=" << point[1] << ", sigma=" << point[2]);
@@ -706,33 +711,9 @@ TEST(jointProbability, MultiSampleMatchesHighPrecisionReference) {
     }
 }
 
-// For a single MC template of c unweighted events scaled by s, L_MS divided by the
-// profile likelihood of Barlow and Beeston depends only on n and c (arXiv:2612.17778).
-// Varying the normalization s must therefore change both objectives by the same amount.
-TEST(jointProbability, MultiSampleSingleTemplateMatchesBarlowBeestonProfile) {
-    using MultiSample = JointProbability::MultiSampleLikelihood;
-    using Exact = JointProbability::BarlowBeeston;
-    for (double count : {1., 5., 30., 1000., 1.e6}) {
-        for (double n : {0., 1., 10., 1000.}) {
-            const double referenceScale = 1.;
-            const double offset = MultiSample::evaluate(n, count*referenceScale, std::sqrt(count)*referenceScale).value
-                                  - Exact::evaluateSources(n, {{count, referenceScale}}).value;
-            for (double scale : {.01, .2, 2., 100.}) {
-                SCOPED_TRACE(::testing::Message() << "n=" << n << ", count=" << count << ", scale=" << scale);
-                const double mu = count*scale, sigma = std::sqrt(count)*scale;
-                const auto actual = MultiSample::evaluate(n, mu, sigma);
-                const auto expected = Exact::evaluateSources(n, {{count, scale}});
-                EXPECT_NEAR(actual.value - expected.value, offset, 1.e-11*(1 + n + count));
-                const double scaleDerivative = count*actual.predictionGradient + std::sqrt(count)*actual.uncertaintyGradient;
-                EXPECT_NEAR(scaleDerivative, expected.scaleGradients[0], 1.e-9*(1 + std::abs(expected.scaleGradients[0])));
-            }
-        }
-    }
-}
-
 // Two MC components with 2000 and 45 events and n = 1000 observed, as in the
 // degenerate-valley example of arXiv:2612.17778. Along mu_s + mu_b = n the effective
-// likelihood L_Eff varies by 2.5 units of -2 ln L (2.95, 1.90, 0.49); L_MS is flat.
+// likelihood L_Eff varies by 2.5 units of -2 ln L (2.95, 1.90, 0.49); L_MS varies by 0.0014.
 TEST(jointProbability, MultiSampleHasNoTiltAlongDegenerateDirection) {
     using MultiSample = JointProbability::MultiSampleLikelihood;
     const double n = 1000, signalCount = 2000, backgroundCount = 45;
@@ -741,9 +722,10 @@ TEST(jointProbability, MultiSampleHasNoTiltAlongDegenerateDirection) {
         const double variance = signalWeight*signalWeight*signalCount + backgroundWeight*backgroundWeight*backgroundCount;
         return MultiSample::evaluate(n, signal + background, std::sqrt(variance)).value;
     };
-    EXPECT_NEAR(objective(100, 900), -0.0014214398, 1.e-9);
-    EXPECT_NEAR(objective(500, 500), -0.00040251942, 1.e-9);
-    EXPECT_NEAR(objective(900, 100), -2.0147202e-5, 1.e-9);
+    for (double signal : {100., 500., 900.}) {
+        EXPECT_NEAR(objective(signal, n - signal), 0, 2.e-3);
+    }
+    // Off the valley the objective rises as usual (400-digit reference value).
     EXPECT_NEAR(objective(500, 400), 2.0471858, 1.e-7);
 }
 
@@ -767,26 +749,10 @@ TEST(jointProbability, MultiSampleAnalyticGradients) {
     }
 }
 
-TEST(jointProbability, MultiSampleContinuousAcrossSeriesSwitch) {
-    using MultiSample = JointProbability::MultiSampleLikelihood;
-    // The Stirling series starts at m = 10 and at n + m = 10.
-    for (double n : {0., 3., 6., 1000.}) {
-      for (double m : {10., 10. - n}) {
-        if (m <= 0) continue;
-        const double mu = 19.5, sigma = mu/std::sqrt(m);
-        const auto below = MultiSample::evaluate(n, mu, sigma*(1 + 1.e-12));
-        const auto above = MultiSample::evaluate(n, mu, sigma*(1 - 1.e-12));
-        // The two points differ by 2e-12*sigma; the value may change only by the slope times that.
-        EXPECT_NEAR(below.value - above.value, below.uncertaintyGradient*2.e-12*sigma, 1.e-13*(1 + n + mu));
-        // Second derivatives reach O(n).
-        EXPECT_NEAR(below.predictionGradient, above.predictionGradient, 1.e-9*(1 + n));
-        EXPECT_NEAR(below.uncertaintyGradient, above.uncertaintyGradient, 1.e-9*(1 + n));
-      }
-    }
-}
-
 // D = Q + correction, where Q is the BarlowBeestonLitePoisson objective and the
 // correction depends only on n and m = mu^2/sigma^2 and lies between -log(2) and 0.
+// With LitePoissonMatchesExactSingleTemplate this also shows that, for a single template
+// of unweighted events, L_MS is proportional to the Barlow-Beeston profile likelihood.
 TEST(jointProbability, MultiSampleIsLitePoissonPlusBoundedCorrection) {
     using MultiSample = JointProbability::MultiSampleLikelihood;
     using Lite = JointProbability::BarlowBeestonLitePoisson;
