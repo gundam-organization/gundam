@@ -774,6 +774,24 @@ TEST(jointProbability, MultiSampleIsLitePoissonPlusBoundedCorrection) {
     }
 }
 
+// The scan of the *_Continuity tests above. With data = 20 and a fixed relative MC
+// uncertainty, the objective stays finite and never decreases as the prediction moves
+// away from the data, down to the smallest positive number and up to 1e300.
+TEST(jointProbability, MultiSampleLLH_Continuity) {
+    using MultiSample = JointProbability::MultiSampleLikelihood;
+    const double data = 20, relativeError = 1/std::sqrt(data);
+    for (double factor : {.9, 1.01}) {
+        double lastValue = MultiSample::evaluate(data, data, relativeError*data).value, lastPred = data;
+        for (double pred = data*factor; pred != lastPred and pred < 1.e300; pred *= factor) {
+            const double value = MultiSample::evaluate(data, pred, relativeError*pred).value;
+            ASSERT_TRUE(std::isfinite(value)) << "prediction: " << pred;
+            ASSERT_GE(value, lastValue) << "prediction: " << pred;
+            lastValue = value;
+            lastPred = pred;
+        }
+    }
+}
+
 TEST(jointProbability, MultiSampleLimitsAndStability) {
     using MultiSample = JointProbability::MultiSampleLikelihood;
     EXPECT_DOUBLE_EQ(MultiSample::evaluate(0, 0, 0).value, 0);
