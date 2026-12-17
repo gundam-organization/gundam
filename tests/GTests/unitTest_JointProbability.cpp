@@ -792,6 +792,45 @@ TEST(jointProbability, MultiSampleLLH_Continuity) {
     }
 }
 
+// Edges of the physical region. Weights that are not negative give sigma^2 <= mu * (largest weight),
+// so a prediction can reach zero only together with its uncertainty.
+TEST(jointProbability, MultiSampleLLH_EdgeCases) {
+    using MultiSample = JointProbability::MultiSampleLikelihood;
+    const double inf = std::numeric_limits<double>::infinity(), nan = std::numeric_limits<double>::quiet_NaN();
+    // Data -> 0 with MC present: continuous.
+    EXPECT_DOUBLE_EQ(MultiSample::evaluate(1.e-300, 5, 2).value, MultiSample::evaluate(0, 5, 2).value);
+    EXPECT_NEAR(MultiSample::evaluate(1.e-3, 5, 2).value, MultiSample::evaluate(0, 5, 2).value, .02);
+    // MC -> 0, here one MC event of weight w -> 0. Without data the objective tends to its value 0
+    // for the empty bin. With data it rises without bound, as the Poisson deviance does.
+    double last = 0;
+    for (double w : {1.e-3, 1.e-30, 1.e-100, 1.e-300}) {
+        SCOPED_TRACE(w);
+        EXPECT_NEAR(MultiSample::evaluate(0, w, w).value, 0, 2.*w);
+        const double withData = MultiSample::evaluate(10, w, w).value;
+        EXPECT_TRUE(std::isfinite(withData));
+        EXPECT_GT(withData, last + 100);
+        last = withData;
+    }
+    // Not-a-number and infinite inputs are rejected like negative ones.
+    for (double bad : {nan, inf, -inf}) {
+        EXPECT_TRUE(std::isinf(MultiSample::evaluate(bad, 2, 1).value));
+        EXPECT_TRUE(std::isinf(MultiSample::evaluate(1, bad, 1).value));
+        EXPECT_TRUE(std::isinf(MultiSample::evaluate(1, 2, bad).value));
+    }
+    // Finite value and derivatives for all magnitudes from 1e-30 to 1e30.
+    for (double n : {0., 1.e-30, 1., 20., 1.e30}) {
+        for (double mu : {1.e-30, 1.e-15, 1., 1.e15, 1.e30}) {
+            for (double sigma : {0., 1.e-30, 1.e-15, 1., 1.e15, 1.e30}) {
+                SCOPED_TRACE(::testing::Message() << "n=" << n << ", mu=" << mu << ", sigma=" << sigma);
+                const auto actual = MultiSample::evaluate(n, mu, sigma);
+                EXPECT_TRUE(std::isfinite(actual.value));
+                EXPECT_TRUE(std::isfinite(actual.predictionGradient));
+                EXPECT_TRUE(std::isfinite(actual.uncertaintyGradient));
+            }
+        }
+    }
+}
+
 TEST(jointProbability, MultiSampleLimitsAndStability) {
     using MultiSample = JointProbability::MultiSampleLikelihood;
     EXPECT_DOUBLE_EQ(MultiSample::evaluate(0, 0, 0).value, 0);
