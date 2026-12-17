@@ -114,48 +114,38 @@ jointProbabilityConfig:
   type: MultiSampleLLH
 ```
 
-Implements the multi-sample effective likelihood L_MS. It extends the effective
-likelihood L_Eff of [arXiv:1901.04645](https://arxiv.org/abs/1901.04645) to bins
-filled by several MC components with different weights, for example a signal
-simulated with many events and a background simulated with few. L_Eff, and every
-likelihood that integrates the MC rate against a prior that does not depend on
-the data, prefers predictions in which the better simulated component is larger.
-L_MS integrates against the Jeffreys prior of the joint data and MC model, which
-removes that preference at leading order. For one MC component it is proportional to the
-Barlow-Beeston profile likelihood whenever the effective count does not depend
-on the fit parameters.
+Implements the multi-sample effective likelihood L_MS of C. A. Arguelles,
+A. Schneider and T. Yuan, [arXiv:2612.17778](https://arxiv.org/abs/2612.17778).
+It is meant for bins filled by several MC components with different event
+weights, for example a signal simulated with many events and a background
+simulated with few. The effective likelihood L_Eff of
+[arXiv:1901.04645](https://arxiv.org/abs/1901.04645) prefers predictions in
+which the better simulated component is larger. L_MS integrates the MC rate
+against the Jeffreys prior of the joint data and MC model, which removes that
+preference at leading order.
 
-For observation n, MC sum mu = sum(w) and sigma = sqrt(sum(w^2)), with effective
-count m = mu^2/sigma^2 and effective weight w = sigma^2/mu,
+For observation n, prediction mu = sum(w_i) and sigma = sqrt(sum(w_i^2)) of the
+MC event weights w_i, with effective count m = mu^2/sigma^2 and effective
+weight s = sigma^2/mu,
 
-    L_MS = Gamma(n+m+1/2) / (n! Gamma(m+1/2)) * w^n / (1+w)^(n+m).
+    L_MS = Gamma(n+m+1/2) / (n! Gamma(m+1/2)) * s^n / (1+s)^(n+m).
 
 The objective is -2 ln L_MS + 2 ln Pois(n; n). The second term depends on the
 data only and makes the objective tend to the Poisson deviance as sigma -> 0.
-Unlike the deviances above, it can be slightly negative near mu = n. Like
-`BarlowBeestonLitePoisson`, it needs only the two histogram sums in each bin,
-needs no iteration, and uses the current MC uncertainty at every evaluation.
+Unlike the deviances above, it can be slightly negative near mu = n.
 
-Reference: C. A. Arguelles, A. Schneider and T. Yuan,
-[arXiv:2612.17778](https://arxiv.org/abs/2612.17778).
+The objective equals the `BarlowBeestonLitePoisson` objective plus a term that
+depends on n and m only and lies between -log(2) and 0. The two likelihoods
+therefore give the same fit when the effective counts do not change with the
+fit parameters. Like `BarlowBeestonLitePoisson`, `MultiSampleLLH` needs only
+the two histogram sums in each bin, needs no iteration, and uses the current
+MC uncertainty at every evaluation.
 
 `evaluate` returns the objective and its analytic partial derivatives with
-respect to mu and sigma. It computes the objective as
-
-    D = Q + correction,
-    correction = -2*[c(n+m) - c(m)],  c(x) = log(Gamma(x+1/2) * exp(x) / (sqrt(2*pi) * x^x)),
-
-where Q is the `BarlowBeestonLitePoisson` objective above. Q carries the whole
-dependence on mu. The correction depends on n and m only and lies between
--log(2) and 0. c(x) is a Stirling series for x >= 10 and is stepped up to that
-range by a recurrence below it. No call to `std::lgamma`, which is not thread
-safe, is made.
-
-The evaluation uses plain double precision and gives the same accuracy on all
-platforms. For effective counts from 0.3 to 1e14 it agrees with 60-digit
-arithmetic to about 1e-14 relative to n+mu in the value, and to about 1e-11
-in the derivatives. If mu is so small that m = mu^2/sigma^2 underflows
-(mu below about 1e-162 for sigma of order 1), dD/dmu is returned as 0.
+respect to mu and sigma, in double precision. Compared with 100-digit
+arithmetic for effective counts from 1e-4 to 1e16, the objective is accurate
+to 1e-14 relative to 1+n+mu, and each derivative to 2e-13 relative to 1 plus
+its size.
 
 Input conventions follow `BarlowBeestonLitePoisson`: (0,0,0) contributes zero;
 mu=0 with n>0 or sigma>0, and negative or nonfinite inputs, return infinity.
