@@ -6,7 +6,8 @@
 [![GitHub forks](https://badgen.net/github/forks/gundam-organization/gundam/)](https://github.com/gundam-organization/gundam/network/members)
 [![GitHub release](https://img.shields.io/github/release/gundam-organization/gundam.svg)](https://github.com/gundam-organization/gundam/releases/)
 [![Generic badge](https://img.shields.io/badge/Users-Example_of_inputs-GREEN.svg)](https://github.com/gundam-organization/gundam-input-tutorial)
-[![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/gundam-organization/gundam)
+[![Website](https://img.shields.io/badge/website-gundam--organization.github.io-0969da?logo=github&logoColor=blue)](https://gundam-organization.github.io/gundam-website/)
+[![Contact us](https://img.shields.io/badge/Contact%20us-GUNDAM%20team-0969da?logo=github&logoColor=green)](https://gundam-organization.github.io/gundam-website/contact.html)
 
 GUNDAM, standing for *Generalized and Unified Neutrino Data Analysis
 Methods*, is a suite of applications that aims to perform various
