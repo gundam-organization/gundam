@@ -8,6 +8,7 @@
 #include "BarlowBeeston.h"
 #include "BarlowBeestonLiteGaussian.h"
 #include "BarlowBeestonLitePoisson.h"
+#include "MultiSampleLikelihood.h"
 
 namespace {
     void configurePredictionSample(Sample& sample_, const std::string& name_) {
@@ -161,6 +162,7 @@ TEST(jointProbability, Construction) {
         "BarlowLLH_BANFF_OA2020",
         "BarlowLLH_BANFF_OA2021",
         "BarlowLLH_BANFF_OA2021_SFGD",
+        "MultiSampleLLH",
     };
 
     for (std::string prob : names) {
@@ -569,7 +571,7 @@ TEST(jointProbability, LiteLikelihoodsUseCurrentErrorsAndAnalyticSampleGradients
     SamplePair pair{&model, &data};
     auto& bin = model.getHistogram().getBinContentList()[0];
     data.getHistogram().getBinContentList()[0].sumWeights = 15;
-    for (const auto& type : {"BarlowBeestonLiteGaussian", "BarlowBeestonLitePoisson"}) {
+    for (const auto& type : {"BarlowBeestonLiteGaussian", "BarlowBeestonLitePoisson", "MultiSampleLLH"}) {
         SCOPED_TRACE(type);
         std::unique_ptr<JointProbability::JointProbabilityBase> probability(
             JointProbability::makeJointProbability(type));
@@ -663,4 +665,205 @@ TEST(jointProbability, LitePoissonLimitsAndStability) {
     }
     // Infinite MC-statistics limit.
     EXPECT_NEAR(Lite::evaluate(10, 2, 1.e-100).value, 2*(2-10+10*std::log(5)), 1.e-11);
+}
+
+
+// Reference values of D = -2 ln L_MS + 2 ln Pois(n; n) and its partial derivatives
+// with respect to mu and sigma, computed with 400-digit arithmetic (mpmath) from
+// L_MS = Gamma(n+m+1/2) / (n! Gamma(m+1/2)) * s^n / (1+s)^(n+m), m = mu^2/sigma^2, s = sigma^2/mu.
+// The last four rows lie just below and above m = 10 and n + m = 10, where the evaluation
+// of the correction changes from a recurrence to the Stirling series.
+TEST(jointProbability, MultiSampleMatchesHighPrecisionReference) {
+    using MultiSample = JointProbability::MultiSampleLikelihood;
+    // {n, mu, sigma, D, dD/dmu, dD/dsigma}
+    const std::vector<std::vector<double>> reference{
+        {0, 1, 0.5, 1.7851484105136780461, 1.9702968210273560923, -0.74059364205471218452},
+        {0, 20, 2, 36.464311358790925242, 1.9797644692124258576, -3.130978025457591909},
+        {1, 2, 1, 0.43279064864898629187, 0.79927642042087061138, -0.26521950750840788943},
+        {3, 5, 2, 0.55201024334468404784, 0.53715827757425778203, -0.23178458282453334397},
+        {10, 8, 3, 0.20229079007615699918, -0.20423935277903146893, -0.082812706314739612275},
+        {20, 20, 1, -9.9206245784711353088e-6, 1.9368818254936779994e-6, -0.000038737636509873559989},
+        {20, 20, 10, -0.017286942911381653932, 0.0020033993874211045414, -0.0040067987748422090827},
+        {15, 25, 11, 0.90556346967187586203, 0.19704540462119199738, -0.13649796193483859928},
+        {100, 90, 5, 0.83241823804523612639, -0.16977631067819780648, -0.074461190401135135578},
+        {100, 90, 60, -0.010551287074895939098, -0.0040751146481193511638, -0.0020174093286339813844},
+        {1000, 1100, 30, 5.231749883976832227, 0.10420609414237957125, -0.15422345188725094584},
+        {1e6, 1.001e6, 100, 0.98945248485919099859, 0.0019782589146995645817, -0.00019567283898171969116},
+        {1e6, 1e6, 1e-3, -8.3333333333250006939e-32, 3.3333333333283336109e-37, -3.3333333333283335415e-28},
+        {10, 2, 1e-4, 16.188758088682009353, -7.9999998000000039229, -0.0031999999255416683322},
+        {5, 4, 1e-4, 0.23143551251709755919, -0.49999999843750000465, -0.000012499999938802084178},
+        {2.5, 3.7, 0.8, 0.38105259516007687444, 0.58073540322039405376, -0.12829755325837756515},
+        {50, 1, 1, 60.779290830654654251, 36.191182013648440174, -85.191182013648440174},
+        {1, 50, 40, 7.540291768462860117, 0.31706344518331002943, -0.32208688223671329437},
+        {3, 19.5, 6.1665, 10.072631174192041372, 1.1075808424722099901, -1.6884012322768970765},
+        {3, 19.5, 6.1664, 10.072800015886166334, 1.1075944180274711728, -1.6884326502822936493},
+        {3, 19.5, 7.3704, 8.2566933584648792138, 0.95295128376244471309, -1.3385610531150998775},
+        {3, 19.5, 7.3703, 8.2568272158899312004, 0.95296332172793819892, -1.3385874480092109238},
+    };
+    for (const auto& point : reference) {
+        SCOPED_TRACE(::testing::Message() << "n=" << point[0] << ", mu=" << point[1] << ", sigma=" << point[2]);
+        const auto actual = MultiSample::evaluate(point[0], point[1], point[2]);
+        // Absolute tolerances scale with n and mu, the size of the terms that cancel.
+        const double scale = 1 + point[0] + point[1];
+        EXPECT_NEAR(actual.value, point[3], 1.e-13*scale + 1.e-12*std::abs(point[3]));
+        EXPECT_NEAR(actual.predictionGradient, point[4], 1.e-12*(1 + std::abs(point[4])));
+        EXPECT_NEAR(actual.uncertaintyGradient, point[5], 1.e-12*(1 + std::abs(point[5])));
+    }
+}
+
+// Two MC components with 2000 and 45 events and n = 1000 observed, as in the
+// degenerate-valley example of arXiv:2612.17778. Along mu_s + mu_b = n the effective
+// likelihood L_Eff varies by 2.5 units of -2 ln L (2.95, 1.90, 0.49); L_MS varies by 0.0014.
+TEST(jointProbability, MultiSampleHasNoTiltAlongDegenerateDirection) {
+    using MultiSample = JointProbability::MultiSampleLikelihood;
+    const double n = 1000, signalCount = 2000, backgroundCount = 45;
+    auto objective = [&](double signal, double background) {
+        const double signalWeight = signal/signalCount, backgroundWeight = background/backgroundCount;
+        const double variance = signalWeight*signalWeight*signalCount + backgroundWeight*backgroundWeight*backgroundCount;
+        return MultiSample::evaluate(n, signal + background, std::sqrt(variance)).value;
+    };
+    for (double signal : {100., 500., 900.}) {
+        EXPECT_NEAR(objective(signal, n - signal), 0, 2.e-3);
+    }
+    // Off the valley the objective rises as usual (400-digit reference value).
+    EXPECT_NEAR(objective(500, 400), 2.0471858, 1.e-7);
+}
+
+TEST(jointProbability, MultiSampleAnalyticGradients) {
+    using MultiSample = JointProbability::MultiSampleLikelihood;
+    // sigma values cover effective counts m = (mu/sigma)^2 on both sides of the
+    // switch between the recurrence and the Stirling series (m = 10).
+    for (double n : {0., 1., 20., 1.e6}) {
+        for (double mu : {.1, 2., 20., 1000.}) {
+            for (double sigma : {.01, mu/std::sqrt(9.9), mu/std::sqrt(10.1), 2., 100.}) {
+                SCOPED_TRACE(::testing::Message() << "n=" << n << ", mu=" << mu << ", sigma=" << sigma);
+                const auto actual = MultiSample::evaluate(n, mu, sigma);
+                const double h = mu*1.e-5, k = sigma*1.e-5;
+                const double predDerivative = (MultiSample::evaluate(n, mu+h, sigma).value - MultiSample::evaluate(n, mu-h, sigma).value)/(2*h);
+                const double errDerivative = (MultiSample::evaluate(n, mu, sigma+k).value - MultiSample::evaluate(n, mu, sigma-k).value)/(2*k);
+                EXPECT_TRUE(std::isfinite(actual.value));
+                EXPECT_NEAR(actual.predictionGradient, predDerivative, 2.e-5*(1+std::abs(predDerivative)));
+                EXPECT_NEAR(actual.uncertaintyGradient, errDerivative, 2.e-5*(1+std::abs(errDerivative)));
+            }
+        }
+    }
+}
+
+// D = Q + correction, where Q is the BarlowBeestonLitePoisson objective and the
+// correction depends only on n and m = mu^2/sigma^2 and lies between -log(2) and 0.
+// With LitePoissonMatchesExactSingleTemplate this also shows that, for a single template
+// of unweighted events, L_MS is proportional to the Barlow-Beeston profile likelihood.
+TEST(jointProbability, MultiSampleIsLitePoissonPlusBoundedCorrection) {
+    using MultiSample = JointProbability::MultiSampleLikelihood;
+    using Lite = JointProbability::BarlowBeestonLitePoisson;
+    for (double n : {0., 1., 7., 300., 1.e5}) {
+        for (double m : {.5, 4., 10., 250., 1.e6}) {
+            SCOPED_TRACE(::testing::Message() << "n=" << n << ", m=" << m);
+            auto correction = [&](double mu) {
+                const double sigma = mu/std::sqrt(m);
+                return MultiSample::evaluate(n, mu, sigma).value - Lite::evaluate(n, mu, sigma).value;
+            };
+            const double reference = correction(.5*n + 1.);
+            EXPECT_LE(reference, 1.e-12);
+            EXPECT_GE(reference, -std::log(2.));
+            if (n == 0) { EXPECT_NEAR(reference, 0, 1.e-12); }
+            for (double mu : {.01, 3., 2.*n + 5., 1.e7}) {
+                EXPECT_NEAR(correction(mu), reference, 1.e-12*(1 + n + mu));
+            }
+        }
+    }
+}
+
+// The scan of the *_Continuity tests above. With data = 20 and a fixed relative MC
+// uncertainty, the objective stays finite and never decreases as the prediction moves
+// away from the data, down to the smallest positive number and up to 1e300.
+TEST(jointProbability, MultiSampleLLH_Continuity) {
+    using MultiSample = JointProbability::MultiSampleLikelihood;
+    const double data = 20, relativeError = 1/std::sqrt(data);
+    for (double factor : {.9, 1.01}) {
+        double lastValue = MultiSample::evaluate(data, data, relativeError*data).value, lastPred = data;
+        for (double pred = data*factor; pred != lastPred and pred < 1.e300; pred *= factor) {
+            const double value = MultiSample::evaluate(data, pred, relativeError*pred).value;
+            ASSERT_TRUE(std::isfinite(value)) << "prediction: " << pred;
+            ASSERT_GE(value, lastValue) << "prediction: " << pred;
+            lastValue = value;
+            lastPred = pred;
+        }
+    }
+}
+
+// Edges of the physical region. Weights that are not negative give sigma^2 <= mu * (largest weight),
+// so a prediction can reach zero only together with its uncertainty.
+TEST(jointProbability, MultiSampleLLH_EdgeCases) {
+    using MultiSample = JointProbability::MultiSampleLikelihood;
+    const double inf = std::numeric_limits<double>::infinity(), nan = std::numeric_limits<double>::quiet_NaN();
+    // Data -> 0 with MC present: continuous.
+    EXPECT_DOUBLE_EQ(MultiSample::evaluate(1.e-300, 5, 2).value, MultiSample::evaluate(0, 5, 2).value);
+    EXPECT_NEAR(MultiSample::evaluate(1.e-3, 5, 2).value, MultiSample::evaluate(0, 5, 2).value, .02);
+    // MC -> 0, here one MC event of weight w -> 0. Without data the objective tends to its value 0
+    // for the empty bin. With data it rises without bound, as the Poisson deviance does.
+    double last = 0;
+    for (double w : {1.e-3, 1.e-30, 1.e-100, 1.e-300}) {
+        SCOPED_TRACE(w);
+        EXPECT_NEAR(MultiSample::evaluate(0, w, w).value, 0, 2.*w);
+        const double withData = MultiSample::evaluate(10, w, w).value;
+        EXPECT_TRUE(std::isfinite(withData));
+        EXPECT_GT(withData, last + 100);
+        last = withData;
+    }
+    // Not-a-number and infinite inputs are rejected like negative ones.
+    for (double bad : {nan, inf, -inf}) {
+        EXPECT_TRUE(std::isinf(MultiSample::evaluate(bad, 2, 1).value));
+        EXPECT_TRUE(std::isinf(MultiSample::evaluate(1, bad, 1).value));
+        EXPECT_TRUE(std::isinf(MultiSample::evaluate(1, 2, bad).value));
+    }
+    // Finite value and derivatives for all magnitudes from 1e-30 to 1e30.
+    for (double n : {0., 1.e-30, 1., 20., 1.e30}) {
+        for (double mu : {1.e-30, 1.e-15, 1., 1.e15, 1.e30}) {
+            for (double sigma : {0., 1.e-30, 1.e-15, 1., 1.e15, 1.e30}) {
+                SCOPED_TRACE(::testing::Message() << "n=" << n << ", mu=" << mu << ", sigma=" << sigma);
+                const auto actual = MultiSample::evaluate(n, mu, sigma);
+                EXPECT_TRUE(std::isfinite(actual.value));
+                EXPECT_TRUE(std::isfinite(actual.predictionGradient));
+                EXPECT_TRUE(std::isfinite(actual.uncertaintyGradient));
+            }
+        }
+    }
+}
+
+TEST(jointProbability, MultiSampleLimitsAndStability) {
+    using MultiSample = JointProbability::MultiSampleLikelihood;
+    EXPECT_DOUBLE_EQ(MultiSample::evaluate(0, 0, 0).value, 0);
+    EXPECT_TRUE(std::isinf(MultiSample::evaluate(1, 0, 0).value));
+    EXPECT_TRUE(std::isinf(MultiSample::evaluate(0, 0, 1).value));
+    EXPECT_TRUE(std::isinf(MultiSample::evaluate(-1, 2, 1).value));
+    EXPECT_TRUE(std::isinf(MultiSample::evaluate(1, -2, 1).value));
+    EXPECT_TRUE(std::isinf(MultiSample::evaluate(1, 2, -1).value));
+    // No MC uncertainty: Poisson deviance and its derivative.
+    EXPECT_NEAR(MultiSample::evaluate(0, 5, 0).value, 10, 1.e-14);
+    EXPECT_NEAR(MultiSample::evaluate(3, 5, 0).predictionGradient, .8, 1.e-14);
+    EXPECT_DOUBLE_EQ(MultiSample::evaluate(3, 5, 0).uncertaintyGradient, 0);
+    // Large MC statistics: Poisson deviance minus sigma^2 (mu-n)^2/mu^2 at leading order.
+    for (double sigma : {1.e-8, 1.e-100, 1.e-300}) {
+        SCOPED_TRACE(sigma);
+        const double n = 10, mu = 2, residual = mu - n;
+        const auto actual = MultiSample::evaluate(n, mu, sigma);
+        EXPECT_NEAR(actual.value, 2*(mu-n+n*std::log(n/mu)) - sigma*sigma*residual*residual/(mu*mu), 1.e-12);
+        EXPECT_NEAR(actual.predictionGradient, 2*residual/mu, 1.e-7);
+        EXPECT_NEAR(actual.uncertaintyGradient, -2*sigma*residual*residual/(mu*mu), 1.e-7*sigma);
+    }
+    for (const auto& point : std::vector<std::vector<double>>{{10, 1.e-300, 1}, {10, 1.e300, 1.e300},
+            {10, 2, 1.e300}, {0, 1.e300, 1.e300}, {1.e6, 1.e-3, 1.e-3}, {1.e-100, 1, 1}, {10, 1.e-150, 1},
+            {10, 1.e-158, 1}}) {
+        SCOPED_TRACE(::testing::Message() << "n=" << point[0] << ", mu=" << point[1] << ", sigma=" << point[2]);
+        const auto actual = MultiSample::evaluate(point[0], point[1], point[2]);
+        EXPECT_TRUE(std::isfinite(actual.value));
+        EXPECT_TRUE(std::isfinite(actual.predictionGradient));
+        EXPECT_TRUE(std::isfinite(actual.uncertaintyGradient));
+    }
+    // High-precision reference values at extreme inputs. At the last one m = mu^2/sigma^2 is subnormal.
+    EXPECT_NEAR(MultiSample::evaluate(10, 1.e300, 1.e300).value, 1374.7771922279034, 1.e-10);
+    EXPECT_NEAR(MultiSample::evaluate(10, 1.e-150, 1).value, -0.68481869307721341, 1.e-13);
+    EXPECT_NEAR(MultiSample::evaluate(10, 1.e-158, 1).value, -0.68481869307721341, 1.e-13);
+    EXPECT_NEAR(MultiSample::evaluate(10, 1.e-150, 1).predictionGradient, 20., 1.e-12);
 }

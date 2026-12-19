@@ -107,6 +107,49 @@ The latter has no valid effective-count parameterization for nonnegative MC
 weights. Negative/nonfinite inputs return infinity, with NaN derivatives.
 At (0,0,0), the prediction derivative is the one-sided fixed-sigma value 2.
 
+## MultiSampleLLH
+
+```yaml
+jointProbabilityConfig:
+  type: MultiSampleLLH
+```
+
+Implements the multi-sample effective likelihood L_MS of C. A. Arguelles,
+A. Schneider and T. Yuan, [arXiv:2612.17778](https://arxiv.org/abs/2612.17778).
+It is meant for bins filled by several MC components with different event
+weights, for example a signal simulated with many events and a background
+simulated with few. The effective likelihood L_Eff of
+[arXiv:1901.04645](https://arxiv.org/abs/1901.04645) prefers predictions in
+which the better simulated component is larger. L_MS integrates the MC rate
+against the Jeffreys prior of the joint data and MC model, which removes that
+preference at leading order.
+
+For observation n, prediction mu = sum(w_i) and sigma = sqrt(sum(w_i^2)) of the
+MC event weights w_i, with effective count m = mu^2/sigma^2 and effective
+weight s = sigma^2/mu,
+
+    L_MS = Gamma(n+m+1/2) / (n! Gamma(m+1/2)) * s^n / (1+s)^(n+m).
+
+The objective is -2 ln L_MS + 2 ln Pois(n; n). The second term depends on the
+data only and makes the objective tend to the Poisson deviance as sigma -> 0.
+Unlike the deviances above, it can be slightly negative near mu = n.
+
+The objective equals the `BarlowBeestonLitePoisson` objective plus a term that
+depends on n and m only and lies between -log(2) and 0. The two likelihoods
+therefore give the same fit when the effective counts do not change with the
+fit parameters. Like `BarlowBeestonLitePoisson`, `MultiSampleLLH` needs only
+the two histogram sums in each bin, needs no iteration, and uses the current
+MC uncertainty at every evaluation.
+
+`evaluate` returns the objective and its analytic partial derivatives with
+respect to mu and sigma, in double precision. Compared with 100-digit
+arithmetic for effective counts from 1e-4 to 1e16, the objective is accurate
+to 1e-14 relative to 1+n+mu, and each derivative to 2e-13 relative to 1 plus
+its size.
+
+Input conventions follow `BarlowBeestonLitePoisson`: (0,0,0) contributes zero;
+mu=0 with n>0 or sigma>0, and negative or nonfinite inputs, return infinity.
+
 ## Shared numerical helper
 
 `src/Utils/include/PoissonDeviance.h` is a numerical utility, not another configurable likelihood.
@@ -119,4 +162,4 @@ It handles n=0 and uses a series or log1p near mu=n so that subtracting almost
 equal numbers does not destroy the quadratic signal needed by Hesse and
 gradient checks. An overload accepts the residual (mu-n)/n separately when
 profiling would otherwise round away a small displacement. It is shared by
-the exact Barlow-Beeston solver and both lite likelihoods.
+the exact Barlow-Beeston solver, both lite likelihoods and `MultiSampleLLH`.
